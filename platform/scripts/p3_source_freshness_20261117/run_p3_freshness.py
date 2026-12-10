@@ -4,10 +4,22 @@ from __future__ import annotations
 
 import argparse
 import os
+from functools import partial
 from pathlib import Path
 import sys
 
 from p3_freshness import pin, read, require, tick
+
+
+def require_shared_provider_available(plan):
+    budget = read(Path(plan["data_case"]) / "vendor-budget.json")
+    require(
+        budget.get("schema") == "qtrade.continuous-data-wire-budget.v1"
+        and budget.get("plan_sha256") == plan["data_plan_sha256"]
+        and budget.get("live_trading_enabled") is False,
+        "P3_SHARED_PROVIDER_BUDGET_BINDING",
+    )
+    require(budget.get("stopped") is False, "P3_SHARED_PROVIDER_STOPPED")
 
 
 def main():
@@ -42,7 +54,18 @@ def main():
     from qtrade.research import dynamic_pool, personal_p3_daily
     from scripts import run_personal_p3_daily
 
-    run_personal_p3_daily.tick = lambda value: tick(value, plan, personal_p3_daily, dynamic_pool)
+    collect = partial(
+        personal_p3_daily.collect_batch,
+        before_login=partial(require_shared_provider_available, plan),
+    )
+    from qtrade.research.personal_alternate_close import run_source_tick
+
+    def ordinary_tick(value):
+        return tick(value, plan, personal_p3_daily, dynamic_pool, collector=collect)
+
+    run_personal_p3_daily.tick = lambda value: run_source_tick(
+        value, ordinary_tick, personal_p3_daily, plan["alternate_close"]
+    )
     sys.argv = [str(source / "scripts/run_personal_p3_daily.py"), *remaining]
     run_personal_p3_daily.main()
 

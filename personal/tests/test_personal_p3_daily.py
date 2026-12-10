@@ -305,3 +305,111 @@ def test_actual_native_daily_tick_and_frozen_inference_fit_zero(tmp_path, monkey
     assert second["paper_completed_sessions"] == 2
     assert paper.status(account_root)["next_action"]["session"] == DAYS[3]
     assert paper.status(account_root)["simulated_fill_count"] == 1
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_account_reconciliation_does_not_refetch_published_market_days(
+    config, tmp_path, monkeypatch, closed
+):
+    from pathlib import Path
+
+    now = "2026-11-18T16:30:00" if closed else "2026-11-18T16:29:59"
+    monkeypatch.setattr(daily, "clock_now", lambda: stamp(now))
+    block = {"state": "SETTLEMENT_REQUIRES_RECONCILIATION"}
+    monkeypatch.setattr(daily, "status", lambda _path: {
+        "start_session": DAYS[1],
+        "completed_real_sessions": 0,
+        "operational_block": block,
+    })
+    monkeypatch.setattr(daily, "_bootstrap", lambda *_args: {
+        "history_files": {}, "sessions": DAYS[:3],
+    })
+    root = Path(config["runtime_root"])
+    daily._write(root / "state.json", {"last_session": DAYS[2], "processed_sessions": DAYS[1:3]})
+    calls = []
+
+    def collect(_config, _root, _bootstrap, day):
+        calls.append(day)
+        return {"attempted": 1, "observed": 1, "total": 1}
+
+    def materialize(_config, _root, _bootstrap, _state, day, _progress):
+        return {
+            "root": str(tmp_path / "new-bundle"),
+            "observed_at": now + "+08:00",
+            "manifest_pin": "a" * 64,
+            "raw_provider": str(tmp_path / "raw-source"),
+            "execution_sessions": DAYS[1:],
+            "history_files": {},
+            "history_sessions": DAYS,
+        }
+
+    def forbidden(*_args):
+        pytest.fail("Automatic settlement attempted on a blocked account")
+
+    monkeypatch.setattr(daily, "settle_request", forbidden)
+    result = daily.tick(
+        config, collector=collect, materializer=materialize,
+        predictor=lambda *_args: {"state": "WAITING_PROSPECTIVE_INTENT"},
+    )
+    assert result["state"] == "ACCOUNT_RECONCILIATION_REQUIRED"
+    assert result["account_block"] == block
+    assert calls == ([DAYS[3]] if closed else [])
+    assert daily._read(root / "state.json")["last_session"] == DAYS[3 if closed else 2]
+
+
+@pytest.mark.parametrize("code", ["10001011", "0"])
+def test_vendor_transport_closes_under_lease_on_login_failure_or_logout(
+    tmp_path, monkeypatch, code
+):
+    import socket
+    from types import ModuleType, SimpleNamespace
+
+    pytest.importorskip("fcntl")
+    import scripts.extend_dynamic_pool as extension
+
+    local, peer = socket.socketpair()
+    monkeypatch.setattr(extension.importlib, "import_module", lambda _name: sdk_context)
+    sdk_context = SimpleNamespace(default_socket=local)
+    vendor = ModuleType("baostock")
+    vendor.login = lambda: SimpleNamespace(error_code=code)
+    logged_out = []
+    vendor.logout = lambda: logged_out.append(True)
+    lease = tmp_path / "lease"
+    try:
+        if code == "0":
+            with extension.data_vendor_session(vendor, root=tmp_path, lease_path=lease):
+                assert local.fileno() >= 0
+        else:
+            with pytest.raises(ValueError, match="ANONYMOUS_VENDOR_LOGIN_FAILED"):
+                with extension.data_vendor_session(vendor, root=tmp_path, lease_path=lease):
+                    pytest.fail("A rejected login entered the market-data session")
+        assert logged_out == ([True] if code == "0" else [])
+        assert local.fileno() == -1 and not hasattr(sdk_context, "default_socket")
+        assert peer.recv(1) == b""
+        assert len(list((tmp_path / "session-attempts").glob("*.json"))) == 1
+    finally:
+        local.close()
+        peer.close()
+
+
+def test_provider_stop_is_checked_after_acquiring_lease_and_before_login(tmp_path):
+    from types import SimpleNamespace
+
+    fcntl = pytest.importorskip("fcntl")
+    import scripts.extend_dynamic_pool as extension
+
+    lease = tmp_path / "lease"
+    vendor = SimpleNamespace(login=lambda: pytest.fail("Provider stop allowed a login"))
+
+    def stopped():
+        with lease.open("a") as other:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        raise ValueError("P3_SHARED_PROVIDER_STOPPED")
+
+    with pytest.raises(ValueError, match="P3_SHARED_PROVIDER_STOPPED"):
+        with extension.data_vendor_session(
+            vendor, root=tmp_path, lease_path=lease, before_login=stopped
+        ):
+            pytest.fail("Provider stop entered the market-data session")
+    assert not (tmp_path / "session-attempts").exists()

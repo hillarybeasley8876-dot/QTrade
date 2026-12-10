@@ -64,6 +64,8 @@ def snapshot(evidence: dict) -> dict:
     return {
         "schema_version": SNAPSHOT_SCHEMA,
         "market_day": session,
+        "source_label": ("外部交叉核验日线" if (manifest.get("alternate_source") or {}).get("schema_version")
+                         == "qtrade.personal-external-close-observed.v1" else "共享日线"),
         "observed_at": observed.isoformat(),
         "rows": rows,
     }

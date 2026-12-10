@@ -20,6 +20,11 @@ from typing import Any, cast
 SCHEMA = "qtrade.dynamic-pool.v1"
 SEED = "qtrade-dynamic-a4000-v1"
 FIELDS = "date,code,open,high,low,close,preclose,volume,amount,adjustflag,tradestatus,isST"
+ALTERNATE_DAILY_OBSERVATION = "qtrade.personal-alternate-daily-observation.v1"
+_ALTERNATE_BASIS = {
+    "3": {"MONEY_TREE_DAILY_KLINE", "TENCENT_YAHOO_ETF_RAW"},
+    "1": {"MONEY_TREE_FACTOR_CONTINUITY_FROM_BAOSTOCK_HFQ", "ETF_FACTOR_CONTINUITY_FROM_BAOSTOCK_HFQ"},
+}
 SEGMENTS = [
     {"name": "train", "start": "2024-01-02", "end": "2024-12-31"},
     {"name": "valid", "start": "2025-01-02", "end": "2025-12-31"},
@@ -240,21 +245,44 @@ def _source_rows(
     }
     if (
         record.get("request") != expected
-        or record.get("sdk_error_code") != "0"
         or record.get("historical_available_at") is not None
         or record.get("historical_pit_certified") is not False
         or record.get("body_complete") is not True
     ):
         raise ValueError("DYNAMIC_POOL_SOURCE_BINDING_INVALID")
-    if record.get("transport_diagnostics") or (
-        "sdk_terminal_page_rows" in record
-        and record["sdk_terminal_page_rows"] == record.get("sdk_page_size")
-    ):
-        raise ValueError("DYNAMIC_POOL_SOURCE_TRANSPORT_INCOMPLETE")
-    _clock(record["observed_at"])
-    if _clock(record["query_started_at"]) > _clock(record["observed_at"]):
-        raise ValueError("DYNAMIC_POOL_SOURCE_CLOCK_ORDER_INVALID")
+    alternate = record.get("schema_version") == ALTERNATE_DAILY_OBSERVATION
+    observed_at = _clock(record["observed_at"])
+    if alternate:
+        if (
+            start != end
+            or record.get("source_basis") not in _ALTERNATE_BASIS[adjustflag]
+            or observed_at < _clock(start + "T16:30:00+08:00")
+            or not all(
+                isinstance(record.get(field), str)
+                and len(record[field]) == 64
+                and all(char in "0123456789abcdef" for char in record[field])
+                for field in ("input_manifest_sha256", "anchor_manifest_sha256")
+            )
+            or any(field in record for field in ("sdk_error_code", "sdk_page_size", "sdk_terminal_page_rows"))
+        ):
+            raise ValueError("DYNAMIC_POOL_ALTERNATE_SOURCE_BINDING_INVALID")
+    else:
+        if record.get("sdk_error_code") != "0":
+            raise ValueError("DYNAMIC_POOL_SOURCE_BINDING_INVALID")
+        if record.get("transport_diagnostics") or (
+            "sdk_terminal_page_rows" in record
+            and record["sdk_terminal_page_rows"] == record.get("sdk_page_size")
+        ):
+            raise ValueError("DYNAMIC_POOL_SOURCE_TRANSPORT_INCOMPLETE")
+        if _clock(record["query_started_at"]) > observed_at:
+            raise ValueError("DYNAMIC_POOL_SOURCE_CLOCK_ORDER_INVALID")
     rows = record["rows"]
+    if alternate and (
+        len(rows) != 1 or rows[0].get("adjustflag") != adjustflag
+        or rows[0].get("tradestatus") != "1" or rows[0].get("isST") not in {"0", "1", None}
+        or not valid_bar(rows[0]) or (_number(rows[0].get("preclose")) or 0) <= 0
+    ):
+        raise ValueError("DYNAMIC_POOL_ALTERNATE_SOURCE_ROW_INVALID")
     if [r["date"] for r in rows] != sorted({r["date"] for r in rows}):
         raise ValueError("DYNAMIC_POOL_DUPLICATE_OR_UNSORTED_SOURCE")
     for row in rows:

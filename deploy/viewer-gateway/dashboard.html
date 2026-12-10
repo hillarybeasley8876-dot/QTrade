@@ -751,7 +751,7 @@
     }
     set('shared-market-day', data.market_day + ' 收盘');
     const observed = clock(data.observed_at);
-    set('shared-market-status', `BaoStock 日线 · 不复权 · ${count(data.rows.length)} 只股票可查 · ${observed ? shanghaiClock.format(observed) + ' 实际观测，上海时间' : '实际观测时间未知'}`);
+    set('shared-market-status', `${data.source_label || '共享日线'} · 不复权 · ${count(data.rows.length)} 只股票可查 · ${observed ? shanghaiClock.format(observed) + ' 实际观测，上海时间' : '实际观测时间未知'}`);
     el('shared-market-quotes').hidden = false;
     const term = el('market-query').value.toLowerCase().trim();
     const codeTerm = term.replace(/\./g, '');

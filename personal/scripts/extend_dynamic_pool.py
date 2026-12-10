@@ -14,7 +14,7 @@ import json
 import os
 import socket
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -26,7 +26,9 @@ from scripts.collect_pit_evidence import rows
 
 
 @contextlib.contextmanager
-def data_vendor_session(vendor: Any, *, root: Path, lease_path: Path) -> Iterator[None]:
+def data_vendor_session(
+    vendor: Any, *, root: Path, lease_path: Path, before_login: Callable[[], None] | None = None
+) -> Iterator[None]:
     """A new Linux data-service lease; never create the missing old state root.
 
     One finite process owns this lease. A vendor failure ends that process's
@@ -40,23 +42,36 @@ def data_vendor_session(vendor: Any, *, root: Path, lease_path: Path) -> Iterato
     lease_path.parent.mkdir(parents=True, exist_ok=True)
     with lease_path.open("a") as lease:
         fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if before_login is not None:
+            before_login()
         diagnostics = io.StringIO()
         started = datetime.now(UTC).isoformat()
-        with contextlib.redirect_stdout(diagnostics):
-            result = vendor.login()
-        pool.write_json(root / "session-attempts" / (uuid.uuid4().hex + ".json"), {
-            "operation": "ANONYMOUS_VENDOR_LOGIN", "started_at": started,
-            "observed_at": datetime.now(UTC).isoformat(),
-            "sdk_error_code": result.error_code,
-            "transport_diagnostics": diagnostics.getvalue(),
-            "state": "SUCCEEDED" if result.error_code == "0" else "FAILED",
-        })
-        daily._require(result.error_code == "0", "ANONYMOUS_VENDOR_LOGIN_FAILED")
+        logged_in = False
         try:
+            with contextlib.redirect_stdout(diagnostics):
+                result = vendor.login()
+            logged_in = result.error_code == "0"
+            pool.write_json(root / "session-attempts" / (uuid.uuid4().hex + ".json"), {
+                "operation": "ANONYMOUS_VENDOR_LOGIN", "started_at": started,
+                "observed_at": datetime.now(UTC).isoformat(),
+                "sdk_error_code": result.error_code,
+                "transport_diagnostics": diagnostics.getvalue(),
+                "state": "SUCCEEDED" if logged_in else "FAILED",
+            })
+            daily._require(logged_in, "ANONYMOUS_VENDOR_LOGIN_FAILED")
             yield
         finally:
-            with contextlib.redirect_stdout(io.StringIO()):
-                vendor.logout()
+            try:
+                if logged_in:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        vendor.logout()
+            finally:
+                if getattr(vendor, "__name__", None) == "baostock":
+                    # Login and logout failures can leave the SDK socket open.
+                    context = importlib.import_module("baostock.common.context")
+                    connection = vars(context).pop("default_socket", None)
+                    if connection is not None:
+                        connection.close()
 
 
 def capture_reference(vendor: Any, *, operation: str, request: dict[str, str],

@@ -194,7 +194,7 @@ def capture_symbol(vendor, code, day, root):
     return observations
 
 
-def collect_batch(config, root, bootstrap, day, *, vendor=None):
+def collect_batch(config, root, bootstrap, day, *, vendor=None, before_login=None):
     """One bounded batch, releasing the existing nonblocking vendor lease."""
     from scripts.extend_dynamic_pool import data_vendor_session
 
@@ -214,7 +214,8 @@ def collect_batch(config, root, bootstrap, day, *, vendor=None):
         socket.setdefaulttimeout(30)
         vendor = vendor or import_module("baostock")
         with data_vendor_session(
-            vendor, root=collection, lease_path=Path(config["vendor_lease_path"])
+            vendor, root=collection, lease_path=Path(config["vendor_lease_path"]),
+            before_login=before_login,
         ):
             for code in missing[: config.get("batch_size", 100)]:
                 record = {
@@ -358,6 +359,9 @@ def materialize_day(config, root, bootstrap, state, day, progress):
         "historical_pit_certified": False,
         "live_trading_enabled": False,
     }
+    if "alternate_source_audit" in progress:
+        manifest["alternate_source"] = progress["alternate_source_audit"]
+        manifest["benchmark_observation_sha256"] = _pin(output / "benchmark-observation.json")["sha256"]
     publish_once(output / "manifest.json", manifest)
     return {
         "root": str(output),
@@ -465,7 +469,8 @@ def generate_signal(config, bootstrap, bundle, day):
 
 
 def tick(
-    config, *, collector=collect_batch, materializer=materialize_day, predictor=generate_signal
+    config, *, collector=collect_batch, materializer=materialize_day, predictor=generate_signal,
+    source_only=False,
 ):
     """One resumable tick, with public state and no work before a real close."""
     require(os.environ.get("LIVE_TRADING_ENABLED", "false").lower() == "false", "LIVE_FALSE")
@@ -496,13 +501,13 @@ def tick(
         "model_fit_count": 0,
         "processor_fit_count": 0,
     }
-    retry_account = account.get("operational_block") is not None and state["last_session"] > (
-        account.get("last_processed_session") or baseline
-    )
-    if not pending and not retry_account:
+    account_block = account.get("operational_block")
+    if account_block is not None:
+        public["account_block"] = account_block
+    if not pending:
         following = [day for day in calendar if day > state["last_session"]]
         public.update(
-            state="WAITING_REAL_CLOSE",
+            state="ACCOUNT_RECONCILIATION_REQUIRED" if account_block is not None else "WAITING_REAL_CLOSE",
             next_session=following[0] if following else None,
             next_collection_at=session_time(following[0], 16, 30).isoformat()
             if following
@@ -515,17 +520,8 @@ def tick(
         state.setdefault("history_files", bootstrap["history_files"])
         state.setdefault("history_sessions", bootstrap["sessions"])
         state.setdefault("start_session", account["start_session"])
-        day = pending[0] if pending else state["last_session"]
-        # Continue collecting new closes and signals while an earlier account
-        # mark is unresolved. Retry only uncommitted missing observations.
-        if retry_account:
-            unresolved = [
-                session
-                for session in calendar
-                if (account.get("last_processed_session") or baseline) < session < day
-            ]
-            if unresolved:
-                collector(config, root, bootstrap, unresolved[0])
+        # The published market history and the PAPER account have separate checkpoints.
+        day = pending[0]
         progress = collector(config, root, bootstrap, day)
         public.update(
             session=day,
@@ -560,8 +556,11 @@ def tick(
                 if config.get(evidence_name) is not None:
                     settlement_request["native_request"][evidence_name] = config[evidence_name]
             publish_once(Path(bundle["root"]) / "settlement-request.json", settlement_request)
-            settled = settle_request(Path(config["paper_root"]), settlement_request)
-            signal = predictor(config, bootstrap, bundle, day)
+            settled = account
+            if account_block is None and not source_only:
+                settled = settle_request(Path(config["paper_root"]), settlement_request)
+            signal = ({"state": "PAPER_ACCOUNT_PRESERVED"} if source_only
+                      else predictor(config, bootstrap, bundle, day))
             public.update(
                 state="SESSION_COMPLETE"
                 if settled["operational_block"] is None
