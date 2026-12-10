@@ -2,6 +2,8 @@
 
 QTrade 是面向 A 股、场内 ETF 和指数的量化研究、历史回测和模拟交易工作台。系统使用历史或显式接入的行情验证研究结果，并通过独立的模拟账本记录订单、成交和对账。
 
+[打开 QTrade 模拟交易看板](https://protection-jpg-formula-connectivity.trycloudflare.com/dashboards/)。页面从运行中的服务读取行情和模拟账户。临时隧道重启后地址可能变化。
+
 | 目录 | 内容 |
 | --- | --- |
 | [platform/](platform/README.md) | 通用研究工作台、数据管道、PAPER 控制面和 Top20 模拟策略运行入口 |
