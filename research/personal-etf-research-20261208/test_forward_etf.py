@@ -3,6 +3,7 @@ from datetime import date, timedelta
 from decimal import Decimal as D
 from hashlib import sha256
 from io import StringIO
+import importlib.util
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,6 +13,8 @@ from unittest.mock import patch
 import forward_etf as paper
 import paper_reference as reference
 import reconcile_paper as recovery
+
+HAS_QLIB = importlib.util.find_spec("qlib") is not None
 
 
 def sample_quote(opening="4.000", closing="4.010"):
@@ -31,6 +34,7 @@ class ForwardTests(unittest.TestCase):
                      "created_at": "2026-12-08T18:10:00+08:00", "signed_units": {"sh510300": 100},
                      "market_sha256": sha256(paper.encode(self.prev).encode()).hexdigest()}
 
+    @unittest.skipUnless(HAS_QLIB, "qlib 0.9.7 required for native settle")
     def test_native_fill_and_mark(self):
         book = paper.settle(self.config, paper.initial_portfolio(), self.prev, self.current,
                             self.goal, self.days)
@@ -39,6 +43,7 @@ class ForwardTests(unittest.TestCase):
         self.assertEqual(book["fees_cny"], D("5"))
         self.assertEqual(book["nav_cny"], D("29995.800"))
 
+    @unittest.skipUnless(HAS_QLIB, "qlib 0.9.7 required for native settle")
     def test_late_or_absent_targets(self):
         late = {**self.goal, "created_at": "2026-12-09T09:30:00+08:00"}
         with self.assertRaisesRegex(ValueError, "source clock"):
@@ -47,6 +52,7 @@ class ForwardTests(unittest.TestCase):
         self.assertEqual(book["status"], "MARK_ONLY_MISSING_PROSPECTIVE_TARGET")
         self.assertEqual(book["fills"], [])
 
+    @unittest.skipUnless(HAS_QLIB, "qlib 0.9.7 required for native settle")
     def test_ex_cash_is_receivable_until_pay(self):
         old = paper.initial_portfolio()
         old.update(holdings={"sh510300": 100}, lots={"sh510300": [["2026-12-08", 100]]},
@@ -98,6 +104,8 @@ class ForwardTests(unittest.TestCase):
                 recovery.settle(root, calendar, calendar[3])
             capture_file.write_bytes(b"test")
             self.assertEqual(recovery.observe(root, calendar, calendar[3]), calendar[1:3])
+            if not HAS_QLIB:
+                self.skipTest("qlib 0.9.7 required for native recovery.settle")
             recovery.settle(root, calendar, calendar[3])
             recovery.settle(root, calendar, calendar[3])
 

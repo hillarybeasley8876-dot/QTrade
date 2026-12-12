@@ -1,0 +1,64 @@
+name: QTrade Daily Market Update & T+1 Frozen Plan (GCS)
+
+on:
+  schedule:
+    # Runs Monday-Friday at 08:45 UTC = 16:45 Asia/Shanghai (after A-share close & data settlement)
+    - cron: "45 8 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  LIVE_TRADING_ENABLED: "false"
+  QTRADE_RUNTIME_MODE: "BACKTEST"
+
+jobs:
+  daily-sync-and-plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        if: ${{ vars.GCP_PROJECT_ID != '' && secrets.GCP_WORKLOAD_IDENTITY_PROVIDER != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install QTrade & Research Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "platform[dev]" numpy pandas pyarrow lightgbm scikit-learn akshare google-cloud-storage
+
+      - name: Incrementally Update Daily Stock + 19-ETF Data & Settle 4 v3 PAPER Accounts
+        env:
+          PYTHONPATH: ${{ github.workspace }}/platform/src:${{ github.workspace }}/platform
+        run: |
+          if [ -n "${{ vars.GCS_BUCKET_NAME }}" ]; then
+            python platform/scripts/run_daily_v3_paper_accounts.py \
+              --gcs-bucket "${{ vars.GCS_BUCKET_NAME }}" \
+              --gcs-project "${{ vars.GCP_PROJECT_ID }}" \
+              --gcs-auth adc \
+              --output-dir platform/runtime/daily_sync
+          else
+            python platform/scripts/run_daily_v3_paper_accounts.py \
+              --output-dir platform/runtime/daily_sync
+          fi
+
+      - name: Upload Daily v3 PAPER Ledger Status & T+1 Frozen Order Plans
+        uses: actions/upload-artifact@v4
+        with:
+          name: qtrade-daily-v3-paper-report
+          path: |
+            platform/runtime/daily_sync/daily_v3_paper_accounts_status.json
+            platform/runtime/daily_sync/daily_v3_paper_daily_report.md
+          retention-days: 30
