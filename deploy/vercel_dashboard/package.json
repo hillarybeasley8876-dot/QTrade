@@ -1,0 +1,12 @@
+{
+  "name": "qtrade-live-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@vercel/functions": "^3.9.0"
+  }
+}

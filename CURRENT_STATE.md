@@ -45,6 +45,8 @@
   - 免 Key 接入东方财富港股通南向资金 5 日净买入（8.5 年 2,000 交易日实证）：仅在 5 日南向净流出时对免税 `7500.HK` 增强 `+8%`（封顶 `35%`），在 `5d × (+5%/+8%/+10%)` 宽平台全线占优（4.5 年收益 `+84.20% → +91.86%`、回撤 `10.90% → 10.30%`、Calmar `1.32 → 1.50`）；同时实证证伪港股正股 `3Y 1h HF_Struct3`（被双向 `0.10%` 印花税反噬，OOS `+24.67% → +12.21%`），坚决不盲目迁移。
 - **每日收盘六维防过拟合复盘与四级调参治理（`daily_strategy_review.py` / `run_daily_strategy_review.py`）**：
   - 对三市场每日收盘执行账本对账一致性、OOS 回撤预算（75%/100% 预警/熔断）、≥10 交易日防过拟合滚动超额衰减、日均费率磨损、熊市防御对冲有效性及盲测 OOS 候选策略队列六维审计，输出 `HOLD_NO_CHANGE` / `UPGRADE_CANDIDATE_READY` / `PARAM_REVIEW` / `RISK_HALT` 四级裁决，严禁因单日盈亏噪音自动盲改参数。
-- **验收**：`platform` 与 `personal` 双工作树保持完全镜像同步，通过 `ruff check`（0 警告）及全部新增策略/治理与安全内核回归测试。
+- **三市场只读实时量化数据看板（`deploy/vercel_dashboard/`）**：
+  - 新增基于 Vercel Serverless Functions（Node.js 22+ ESM）与原生深色金融前端的只读模拟盘实时看板（`LIVE_TRADING_ENABLED=false`），覆盖三市场总览、A 股 4 账户实时持仓、港股 Core65 + 7500 对冲、美股多空对冲 + 1m 高频审计、每日复盘 & 调参决策及 OOS 实证总表六大视图；内置 fail-closed HMAC-SHA256 HttpOnly Cookie 鉴权（凭据与私有账本仓库全部经环境变量注入，零硬编码密钥）与 `@vercel/functions` `metric()` 运行指标。
+- **验收**：`platform` 与 `personal` 双工作树保持完全镜像同步，通过 `ruff check`（0 警告）、全部新增策略/治理与安全内核回归测试以及看板 JS 语法校验。
 
 `LIVE_TRADING_ENABLED=false`。

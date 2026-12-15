@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>QTrade 三市场实时量化看板 · A股 / 港股 / 美股</title>
+    <meta
+      name="description"
+      content="QTrade 三市场（A股主板、港股主板、美股纳斯达克）只读模拟盘实时盯市与 OOS 实证看板"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body data-palette="cn">
+    <div class="bg-glow" aria-hidden="true"></div>
+
+    <!-- Secure Login Gate (shown until HttpOnly session cookie is verified) -->
+    <section id="loginGate" class="login-gate">
+      <div class="login-card">
+        <div class="login-brand">
+          <div class="brand-mark">QT</div>
+          <div>
+            <h1 class="login-title">QTrade 私有量化看板</h1>
+            <p class="login-sub">A股 / 港股 / 美股 · 双重身份验证保护</p>
+          </div>
+        </div>
+        <div class="badge-safety" style="display:inline-block;margin-bottom:16px">
+          READ-ONLY PAPER · LIVE_TRADING=FALSE
+        </div>
+        <form id="loginForm" class="login-form" autocomplete="on">
+          <label class="field">
+            <span>访问账号</span>
+            <input
+              type="text"
+              id="loginUser"
+              name="username"
+              placeholder="输入访问账号"
+              autocomplete="username"
+              required
+            />
+          </label>
+          <label class="field">
+            <span>访问密码</span>
+            <input
+              type="password"
+              id="loginPass"
+              name="password"
+              placeholder="输入看板访问密码"
+              autocomplete="current-password"
+              required
+            />
+          </label>
+          <div id="loginError" class="error-banner hidden" style="margin:0"></div>
+          <button type="submit" class="btn-primary login-submit" id="loginSubmit">
+            验证并进入看板
+          </button>
+        </form>
+        <p class="login-foot">
+          会话使用 HttpOnly + HMAC-SHA256 签名 Cookie（7 天免重复登录）· 密码随时可在 Vercel 环境变量修改
+        </p>
+      </div>
+    </section>
+
+    <div class="shell hidden" id="dashboardShell">
+      <header class="topbar">
+        <div class="brand-wrap">
+          <div class="brand-mark">QT</div>
+          <div>
+            <div class="brand-title">
+              QTrade 三市场量化指挥台
+              <span class="badge-safety">READ-ONLY PAPER · LIVE=FALSE</span>
+            </div>
+            <div class="brand-sub" id="metaSubtitle">正在拉取 A股 / 港股 / 美股 实时行情...</div>
+          </div>
+        </div>
+
+        <div class="topbar-controls">
+          <div class="session-strip" id="sessionStrip">
+            <span class="sess-pill">CN --:--</span>
+            <span class="sess-pill">HK --:--</span>
+            <span class="sess-pill">US --:--</span>
+          </div>
+          <button type="button" class="btn-ghost" id="paletteToggle" title="切换红涨绿跌/绿涨红跌">
+            红涨绿跌
+          </button>
+          <button type="button" class="btn-ghost" id="autoToggle" title="切换 10 秒自动刷新">
+            <span class="pulse-dot" id="pulseDot"></span>
+            <span id="autoLabel">10s 实时</span>
+          </button>
+          <button type="button" class="btn-primary" id="refreshBtn">立即刷新</button>
+          <button type="button" class="btn-ghost" id="logoutBtn" title="退出当前会话">退出登录</button>
+        </div>
+      </header>
+
+      <nav class="tabbar" role="tablist" aria-label="视图切换">
+        <button class="tab active" data-tab="overview" role="tab" aria-selected="true">
+          三市场总览
+        </button>
+        <button class="tab" data-tab="ashare" role="tab" aria-selected="false">
+          A股 Top-20 &amp; ETF
+        </button>
+        <button class="tab" data-tab="hk" role="tab" aria-selected="false">
+          港股 Core65 + 7500对冲
+        </button>
+        <button class="tab" data-tab="us" role="tab" aria-selected="false">
+          美股纳指 + 1m高频审计
+        </button>
+        <button class="tab" data-tab="review" role="tab" aria-selected="false">
+          每日复盘 &amp; 调参决策
+        </button>
+        <button class="tab" data-tab="oos" role="tab" aria-selected="false">
+          OOS 实证 &amp; 云端排程
+        </button>
+      </nav>
+
+      <div id="errorBanner" class="error-banner hidden"></div>
+
+      <main id="appRoot">
+        <!-- Overview Panel -->
+        <section class="panel active" id="panel-overview">
+          <div id="reviewOverviewBanner" class="review-banner hidden"></div>
+          <div class="kpi-grid" id="heroCards">
+            <div class="card skeleton-card">加载 A 股实时净值...</div>
+            <div class="card skeleton-card">加载港股实时净值...</div>
+            <div class="card skeleton-card">加载美股实时净值...</div>
+          </div>
+
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2>A 股连续实盘净值曲线（自 2026-11-02）</h2>
+                  <p class="card-sub">
+                    实线：100w Top-20 v3「5天换2 / 8天换2」 · 虚线：沪深300 等权基准 · 末点为当前实时盯市
+                  </p>
+                </div>
+                <div class="legend-inline">
+                  <span class="leg-item"><i class="dot c-cyan"></i>5天换2</span>
+                  <span class="leg-item"><i class="dot c-amber"></i>8天换2</span>
+                  <span class="leg-item"><i class="dot c-slate"></i>沪深300</span>
+                </div>
+              </div>
+              <div class="chart-wrap" id="equityChartWrap"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2>今日盘中 Exec_v5d 执行与 T+0 观察池</h2>
+                  <p class="card-sub">A 股开盘防跳空指令流水 + 5 只跨资产 T+0 实时行情</p>
+                </div>
+              </div>
+              <div id="t0Strip" class="t0-grid"></div>
+              <div class="divider"></div>
+              <div id="execEventsList" class="event-list"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>三市场对冲防护与实时超额 Alpha 速览</h2>
+                <p class="card-sub">以「收益 &amp; 最大回撤」为核心标尺：弱势震荡期看反指/空头对冲腿如何护盘</p>
+              </div>
+            </div>
+            <div class="hedge-grid" id="hedgeSummaryGrid"></div>
+          </div>
+        </section>
+
+        <!-- A-Share Panel -->
+        <section class="panel" id="panel-ashare">
+          <div class="subbar">
+            <div class="pill-group" id="ashareAccountPills"></div>
+            <div class="bench-pills" id="ashareBenchPills"></div>
+          </div>
+          <div class="mini-kpi-grid" id="ashareMiniKpis"></div>
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 id="ashareTableTitle">实时持仓明细</h2>
+                <p class="card-sub">实时连接腾讯证券接口计算逐股浮盈与当日损益（点击表头可排序）</p>
+              </div>
+              <div class="sort-controls" id="ashareSortBtns">
+                <button class="chip active" data-sort="unrealized_pnl_cny">按浮盈金额</button>
+                <button class="chip" data-sort="chg_pct">按今日涨跌</button>
+                <button class="chip" data-sort="unrealized_pct">按累计浮盈%</button>
+                <button class="chip" data-sort="market_value_cny">按市值</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>代码 / 名称</th>
+                    <th class="num">持仓股数</th>
+                    <th class="num">成本价</th>
+                    <th class="num">实时现价</th>
+                    <th class="num">今日涨跌</th>
+                    <th class="num">实时市值 (¥)</th>
+                    <th class="num">当日盈亏 (¥)</th>
+                    <th class="num">累计浮盈 (¥ / %)</th>
+                    <th class="num">持有天数</th>
+                  </tr>
+                </thead>
+                <tbody id="ashareHoldingsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- HK Panel -->
+        <section class="panel" id="panel-hk">
+          <div class="mini-kpi-grid" id="hkMiniKpis"></div>
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>港股 100 万模拟盘实时持仓（Core65 Top-8 + 免税 7500.HK 对冲腿）</h2>
+                <p class="card-sub">
+                  股票双边 0.10% 真实印花税（16.5bp/边）· 7500.HK / 2840.HK 印花税豁免（5bp/边）· 100% 现金账户零融资
+                </p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>代码 / 名称</th>
+                    <th>角色</th>
+                    <th class="num">股数</th>
+                    <th class="num">开仓均价</th>
+                    <th class="num">实时现价</th>
+                    <th class="num">今日涨跌</th>
+                    <th class="num">市值 (HK$)</th>
+                    <th class="num">实时浮盈 (HK$ / %)</th>
+                  </tr>
+                </thead>
+                <tbody id="hkHoldingsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- US Panel -->
+        <section class="panel" id="panel-us">
+          <div class="mini-kpi-grid" id="usMiniKpis"></div>
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2>美股 10 万美元连续账本实时持仓（C6_BlendV2 + QQQ 空头对冲）</h2>
+                  <p class="card-sub">诚实保留旧版 ORB 已实现亏损 -$277.46，实时盯市当前多空对冲净值</p>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>代码</th>
+                      <th>方向</th>
+                      <th class="num">股数</th>
+                      <th class="num">成本价</th>
+                      <th class="num">最新价</th>
+                      <th class="num">日涨跌</th>
+                      <th class="num">市值 ($)</th>
+                      <th class="num">实时浮盈 ($ / %)</th>
+                    </tr>
+                  </thead>
+                  <tbody id="usHoldingsBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Yahoo 7 日 1 分钟级高频回测审计（92,808 根 1m K线）</h2>
+                  <p class="card-sub">2026-12-04 ～ 2026-12-14 · 同期 QQQ 大跌 -4.39% · 2 bps 单边滑点</p>
+                </div>
+              </div>
+              <div id="usHftBars" class="bar-chart"></div>
+              <div class="audit-note">
+                实证结论：4 套纯 1m 日内高频策略即使 0 bps 零滑点也全为负；现役
+                <strong>1m_vwap_antigap</strong> 在 5 种开盘窗口中排名第 1，仅回撤 0.55%，跑赢 QQQ +4.06%。
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Daily Review & Strategy Governance Panel -->
+        <section class="panel" id="panel-review">
+          <div class="card" id="reviewGlobalCard">
+            <div class="card-head">
+              <div>
+                <h2>每日收盘复盘与策略/参数更新决策引擎</h2>
+                <p class="card-sub" id="reviewMetaSub">
+                  严格六维防过拟合治理：单日噪音严禁改参 · 达回撤/衰减/滑点门控才触发验参 · 候选策略需多年度盲测 OOS 审批
+                </p>
+              </div>
+              <span class="verdict-badge" id="reviewGlobalBadge">--</span>
+            </div>
+            <div class="mini-kpi-grid" id="reviewGlobalKpis"></div>
+          </div>
+
+          <div class="review-market-grid" id="reviewMarketsGrid"></div>
+
+          <div class="card" id="reviewChallengersCard">
+            <div class="card-head">
+              <div>
+                <h2>盲测 OOS 候选策略审批队列</h2>
+                <p class="card-sub">所有候选策略必须先通过多年度样本外盲测、宽参数平台与 3 倍滑点压力测试，经人工确认后才上线</p>
+              </div>
+            </div>
+            <div id="reviewChallengersList" class="challenger-list"></div>
+          </div>
+        </section>
+
+        <!-- OOS & Schedule Panel -->
+        <section class="panel" id="panel-oos">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>三市场严格样本外（OOS）收益与回撤总表</h2>
+                <p class="card-sub">全部计入真实佣金、印花税与滑点，绝不看样本内拟合</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>市场</th>
+                    <th>现役主策略</th>
+                    <th>OOS 验证区间</th>
+                    <th class="num">OOS 净收益</th>
+                    <th class="num">年化收益</th>
+                    <th class="num">最大回撤</th>
+                    <th class="num">Calmar</th>
+                    <th class="num">夏普</th>
+                    <th>基准对比 &amp; 摩擦假设</th>
+                  </tr>
+                </thead>
+                <tbody id="oosBenchBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>$0 全天候云端自动跟盘排程（GitHub Actions + Vercel 实时看板）</h2>
+                <p class="card-sub">
+                  私有账本仓库由部署环境变量 CLOUD_REPO 与 CLOUD_REPO_READ_TOKEN 指定 · 本机断网或关机不中断
+                </p>
+              </div>
+            </div>
+            <div class="schedule-grid" id="scheduleGrid"></div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <span>
+          QTrade Research · 严格只读模拟盘（<code>LIVE_TRADING_ENABLED=false</code>）· 绝不连接真实券商账户或提交实盘委托
+        </span>
+        <span id="footerMeta">Vercel Fluid Compute · Real-Time Quote Engine</span>
+      </footer>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "outputDirectory": "public",
+  "functions": {
+    "api/live.mjs": {
+      "maxDuration": 30
+    },
+    "api/auth.mjs": {
+      "maxDuration": 10
+    }
+  },
+  "headers": [
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-QTrade-Mode", "value": "READ_ONLY_PAPER_SIMULATION" }
+      ]
+    }
+  ]
+}
