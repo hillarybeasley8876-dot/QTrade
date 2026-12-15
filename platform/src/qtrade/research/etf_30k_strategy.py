@@ -94,7 +94,7 @@ class ETFRotationConfig:
     min_hold_sessions: int = 5
     min_resize_cny: Decimal = Decimal("1500")
     slippage_bps: int = 5
-    commission_rate: Decimal = Decimal("0.0005")
+    commission_rate: Decimal = Decimal("0.00025")
     minimum_commission: Decimal = Decimal("5.00")
     sell_tax_rate: Decimal = Decimal("0")  # ETFs in China are stamp-duty exempt
     target_portfolio_vol: float = 0.068

@@ -97,6 +97,104 @@ ALPHA48_FACTORS: tuple[str, ...] = (
     "ind_mom60",
 )
 
+HF16_FACTOR_NAMES: tuple[str, ...] = (
+    "hf_rv",
+    "hf_downside_rv_ratio",
+    "hf_upside_rv_ratio",
+    "hf_return_skew",
+    "hf_return_kurt",
+    "hf_close_vs_vwap",
+    "hf_open30m_ret",
+    "hf_midday_ret",
+    "hf_last30m_ret",
+    "hf_smart_money_spread",
+    "hf_vol_price_corr",
+    "hf_up_vol_share",
+    "hf_vol_conc_top10pct",
+    "hf_amihud_1m",
+    "hf_intraday_max_dd",
+    "hf_bar_efficiency",
+)
+
+ALPHA64_HF_FACTORS: tuple[str, ...] = (
+    *ALPHA48_FACTORS,
+    *HF16_FACTOR_NAMES,
+)
+
+HF8_ELITE_NAMES: tuple[str, ...] = (
+    "hf_amihud_1m",
+    "hf_return_kurt",
+    "hf_rv",
+    "hf_intraday_max_dd",
+    "hf_up_vol_share",
+    "hf_return_skew",
+    "hf_downside_rv_ratio",
+    "hf_last30m_ret",
+)
+
+FUND8_INDICATOR_NAMES: tuple[str, ...] = (
+    "fund_ep_ttm",
+    "fund_bp",
+    "fund_sp_ttm",
+    "fund_dv_ttm",
+    "fund_neg_turnover_f20",
+    "fund_turnover_f_shock",
+    "fund_neg_vol_ratio5",
+    "fund_neg_log_cmv",
+)
+
+ALPHA64_V5_HF_FUND_FACTORS: tuple[str, ...] = (
+    *ALPHA48_FACTORS,
+    *HF8_ELITE_NAMES,
+    *FUND8_INDICATOR_NAMES,
+)
+
+HF2_SMART_NAMES: tuple[str, ...] = (
+    "hf2_bipower_jump",
+    "hf2_realized_bipower_vol",
+    "hf2_pm_minus_am_ret",
+    "hf2_open_to_vwap",
+    "hf2_am60_vol_share",
+    "hf2_last30_vol_share",
+    "hf2_vwap_slope_am_pm",
+    "hf2_signed_vol_imb",
+)
+
+ALPHA48_V6_COMPACT_SMART_FACTORS: tuple[str, ...] = (
+    *ALPHA36_FACTORS,
+    "idio_vol20",
+    "ind_mom60",
+    "hf_amihud_1m",
+    "hf_return_kurt",
+    "hf_return_skew",
+    "hf_downside_rv_ratio",
+    "fund_turnover_f_shock",
+    "fund_neg_vol_ratio5",
+    "hf2_bipower_jump",
+    "hf2_pm_minus_am_ret",
+    "hf2_am60_vol_share",
+    "hf2_signed_vol_imb",
+)
+
+ALPHA51_V8_DEEP_ELITE_FACTORS: tuple[str, ...] = (
+    *ALPHA36_FACTORS,
+    "idio_vol20",
+    "ind_mom60",
+    "hf_amihud_1m",
+    "hf_return_kurt",
+    "hf_return_skew",
+    "hf_downside_rv_ratio",
+    "fund_turnover_f_shock",
+    "fund_neg_vol_ratio5",
+    "hf2_open_to_vwap",
+    "hf2_am60_vol_share",
+    "hf2_realized_bipower_vol",
+    "hf2_bipower_jump",
+    "hf2_last30_vol_share",
+    "hf2_vwap_slope_am_pm",
+    "hf2_pm_minus_am_ret",
+)
+
 DEFAULT_LIMITATIONS: tuple[str, ...] = (
     "SIMULATION_ONLY_LIVE_TRADING_DISABLED_BY_BUILD",
     "DAILY_OPEN_EXECUTION_APPROXIMATION_NO_INTRADAY_AUCTION_QUEUE_REPLAY",
@@ -136,7 +234,14 @@ def assert_simulation_safety() -> SafetyConfig:
 @dataclass(frozen=True, slots=True)
 class SignalEngineConfig:
     feature_set: Literal[
-        "native9", "alpha24_micro", "alpha36_enriched", "alpha48_nextgen"
+        "native9",
+        "alpha24_micro",
+        "alpha36_enriched",
+        "alpha48_nextgen",
+        "alpha64_hf_microstructure",
+        "alpha_v5_hf_fund",
+        "alpha_v6_compact_smart",
+        "alpha_v8_deep_elite",
     ] = "alpha24_micro"
     cross_sectional_neutralize: bool = True
     industry_neutralize: bool = False
@@ -147,7 +252,14 @@ class SignalEngineConfig:
     label_mode: Literal[
         "close_to_close_1d", "open_to_open_horizon", "open_to_open_vol_adjusted"
     ] = "open_to_open_vol_adjusted"
-    model_family: Literal["lgbm", "ridge", "lgbm_ridge_ensemble"] = "lgbm_ridge_ensemble"
+    model_family: Literal[
+        "lgbm",
+        "ridge",
+        "lgbm_ridge_ensemble",
+        "xgb_ridge_ensemble",
+        "catboost_ridge_ensemble",
+        "lgbm_xgb_cat_ridge",
+    ] = "lgbm_ridge_ensemble"
     lgbm_loss: Literal["regression", "huber"] = "regression"
     refit_mode: Literal["static_initial", "expanding_walk_forward", "rolling_walk_forward"] = (
         "expanding_walk_forward"
@@ -198,8 +310,9 @@ class PortfolioOptimizationConfig:
     max_hold_sessions: int = 20
     base_target_exposure: Decimal = Decimal("0.80")
     max_single_weight: Decimal = Decimal("0.15")
-    commission_rate: Decimal = Decimal("0.0008")
+    commission_rate: Decimal = Decimal("0.00025")
     sell_tax_rate: Decimal = Decimal("0.0005")
+    transfer_rate: Decimal = Decimal("0.00001")
     minimum_commission: Decimal = Decimal("5.00")
     slippage_bps_per_side: Decimal = Decimal("5")
     min_order_notional: Decimal = Decimal("2000")
@@ -315,7 +428,14 @@ def compute_factor_panel(
     *,
     benchmark_symbol: str,
     feature_set: Literal[
-        "native9", "alpha24_micro", "alpha36_enriched", "alpha48_nextgen"
+        "native9",
+        "alpha24_micro",
+        "alpha36_enriched",
+        "alpha48_nextgen",
+        "alpha64_hf_microstructure",
+        "alpha_v5_hf_fund",
+        "alpha_v6_compact_smart",
+        "alpha_v8_deep_elite",
     ] = "alpha24_micro",
     external_context: dict[str, Any] | None = None,
 ) -> pd.DataFrame:
@@ -381,7 +501,15 @@ def compute_factor_panel(
     high_max20 = high_p.rolling(20, min_periods=20).max()
     factors["rsv20"] = (close_p - low_min20) / (high_max20 - low_min20 + 1e-12)
 
-    if feature_set in {"alpha24_micro", "alpha36_enriched", "alpha48_nextgen"}:
+    if feature_set in {
+        "alpha24_micro",
+        "alpha36_enriched",
+        "alpha48_nextgen",
+        "alpha64_hf_microstructure",
+        "alpha_v5_hf_fund",
+        "alpha_v6_compact_smart",
+        "alpha_v8_deep_elite",
+    }:
         vol10 = ret1.rolling(10, min_periods=10).std(ddof=1) + 1e-8
         vol20 = ret1.rolling(20, min_periods=20).std(ddof=1) + 1e-8
         vol60 = ret1.rolling(60, min_periods=60).std(ddof=1) + 1e-8
@@ -440,7 +568,14 @@ def compute_factor_panel(
         vb = ((b_df * b_df).rolling(60, min_periods=40).mean() - eb * eb).clip(lower=0.0) + 1e-10
         factors["beta60"] = (erb - er * eb) / vb
 
-    if feature_set in {"alpha36_enriched", "alpha48_nextgen"}:
+    if feature_set in {
+        "alpha36_enriched",
+        "alpha48_nextgen",
+        "alpha64_hf_microstructure",
+        "alpha_v5_hf_fund",
+        "alpha_v6_compact_smart",
+        "alpha_v8_deep_elite",
+    }:
         from qtrade.research.external_data_enrichment import (
             build_causal_macro_style_table,
             build_pit_industry_matrix,
@@ -559,7 +694,13 @@ def compute_factor_panel(
         factors["beta_x_mkt_breadth"] = z_b60.mul(breadth_reg, axis=0)
         factors["mom_x_rate_spread"] = z_sm20.mul(spread_reg, axis=0)
 
-        if feature_set == "alpha48_nextgen":
+        if feature_set in {
+            "alpha48_nextgen",
+            "alpha64_hf_microstructure",
+            "alpha_v5_hf_fund",
+            "alpha_v6_compact_smart",
+            "alpha_v8_deep_elite",
+        }:
             raw_close_p = (
                 df.pivot(index="datetime", columns="symbol", values="raw_close").astype(float)
                 if "raw_close" in df.columns
@@ -617,12 +758,144 @@ def compute_factor_panel(
                 columns=close_p.columns,
             )
 
+            if feature_set in {
+                "alpha64_hf_microstructure",
+                "alpha_v5_hf_fund",
+                "alpha_v6_compact_smart",
+                "alpha_v8_deep_elite",
+            }:
+                hf_src = ext.get("hf_factors_df")
+                hf_lookup: pd.DataFrame | None = None
+                if isinstance(hf_src, pd.DataFrame) and not hf_src.empty:
+                    hf_work = hf_src.copy()
+                    d_col = "datetime" if "datetime" in hf_work.columns else "date"
+                    hf_work["datetime"] = pd.to_datetime(hf_work[d_col]).dt.normalize()
+                    hf_lookup = hf_work.drop_duplicates(
+                        subset=["datetime", "symbol"], keep="last"
+                    )
+
+                zero_grid = pd.DataFrame(0.0, index=close_p.index, columns=close_p.columns)
+                target_hf_cols = (
+                    HF8_ELITE_NAMES
+                    if feature_set
+                    in {"alpha_v5_hf_fund", "alpha_v6_compact_smart", "alpha_v8_deep_elite"}
+                    else HF16_FACTOR_NAMES
+                )
+                for hf_col in target_hf_cols:
+                    if hf_col in df.columns:
+                        piv = (
+                            df.pivot(index="datetime", columns="symbol", values=hf_col)
+                            .reindex(index=close_p.index, columns=close_p.columns)
+                            .astype(float)
+                        )
+                        factors[hf_col] = (
+                            0.5 * piv.rolling(5, min_periods=1).mean()
+                            + 0.5 * piv.rolling(20, min_periods=1).mean()
+                        )
+                    elif hf_lookup is not None and hf_col in hf_lookup.columns:
+                        piv = (
+                            hf_lookup.pivot(index="datetime", columns="symbol", values=hf_col)
+                            .reindex(index=close_p.index, columns=close_p.columns)
+                            .astype(float)
+                        )
+                        factors[hf_col] = (
+                            0.5 * piv.rolling(5, min_periods=1).mean()
+                            + 0.5 * piv.rolling(20, min_periods=1).mean()
+                        )
+                    else:
+                        factors[hf_col] = zero_grid
+
+            if feature_set in {"alpha_v5_hf_fund", "alpha_v6_compact_smart", "alpha_v8_deep_elite"}:
+                ind_src = ext.get("stock_indicator_df")
+                zero_grid = pd.DataFrame(0.0, index=close_p.index, columns=close_p.columns)
+                if isinstance(ind_src, pd.DataFrame) and not ind_src.empty:
+                    ind_work = ind_src.copy()
+                    d_col = "datetime" if "datetime" in ind_work.columns else "date"
+                    ind_work["datetime"] = pd.to_datetime(ind_work[d_col]).dt.normalize()
+                    ind_work = ind_work.drop_duplicates(
+                        subset=["datetime", "symbol"], keep="last"
+                    )
+
+                    def _piv_ind(col_name: str) -> pd.DataFrame:
+                        if col_name not in ind_work.columns:
+                            return pd.DataFrame(
+                                np.nan, index=close_p.index, columns=close_p.columns
+                            )
+                        return (
+                            ind_work.pivot(index="datetime", columns="symbol", values=col_name)
+                            .reindex(index=close_p.index, columns=close_p.columns)
+                            .astype(float)
+                        )
+
+                    pe_p = _piv_ind("pe_ttm")
+                    pb_p = _piv_ind("pb")
+                    ps_p = _piv_ind("ps_ttm")
+                    dv_p = _piv_ind("dv_ttm")
+                    tf_p = _piv_ind("turnover_rate_f")
+                    vr_p = _piv_ind("volume_ratio")
+                    lcmv_p = _piv_ind("log_cmv")
+
+                    factors["fund_ep_ttm"] = (1.0 / pe_p.where(pe_p > 0.0)).fillna(0.0).where(
+                        pe_p.notna()
+                    )
+                    factors["fund_bp"] = (1.0 / pb_p.where(pb_p > 0.0)).fillna(0.0).where(
+                        pb_p.notna()
+                    )
+                    factors["fund_sp_ttm"] = (1.0 / ps_p.where(ps_p > 0.0)).fillna(0.0).where(
+                        ps_p.notna()
+                    )
+                    factors["fund_dv_ttm"] = dv_p.clip(lower=0.0, upper=25.0)
+                    tf20 = tf_p.clip(lower=0.0).rolling(20, min_periods=3).mean()
+                    tf5 = tf_p.clip(lower=0.0).rolling(5, min_periods=2).mean()
+                    factors["fund_neg_turnover_f20"] = -np.log1p(tf20)
+                    factors["fund_turnover_f_shock"] = -(tf5 / (tf20 + 1e-4) - 1.0).clip(-3.0, 5.0)
+                    factors["fund_neg_vol_ratio5"] = -np.log1p(
+                        vr_p.clip(lower=0.0).rolling(5, min_periods=2).mean()
+                    )
+                    factors["fund_neg_log_cmv"] = -lcmv_p
+                else:
+                    for f_col in FUND8_INDICATOR_NAMES:
+                        factors[f_col] = zero_grid
+
+            if feature_set in {"alpha_v6_compact_smart", "alpha_v8_deep_elite"}:
+                hf2_src = ext.get("hf2_factors_df")
+                hf2_lookup: pd.DataFrame | None = None
+                if isinstance(hf2_src, pd.DataFrame) and not hf2_src.empty:
+                    hf2_work = hf2_src.copy()
+                    d_col = "datetime" if "datetime" in hf2_work.columns else "date"
+                    hf2_work["datetime"] = pd.to_datetime(hf2_work[d_col]).dt.normalize()
+                    hf2_lookup = hf2_work.drop_duplicates(
+                        subset=["datetime", "symbol"], keep="last"
+                    )
+                zero_grid = pd.DataFrame(0.0, index=close_p.index, columns=close_p.columns)
+                for h2_col in HF2_SMART_NAMES:
+                    if hf2_lookup is not None and h2_col in hf2_lookup.columns:
+                        piv = (
+                            hf2_lookup.pivot(index="datetime", columns="symbol", values=h2_col)
+                            .reindex(index=close_p.index, columns=close_p.columns)
+                            .astype(float)
+                        )
+                        factors[h2_col] = (
+                            0.5 * piv.rolling(5, min_periods=1).mean()
+                            + 0.5 * piv.rolling(20, min_periods=1).mean()
+                        )
+                    else:
+                        factors[h2_col] = zero_grid
+
     if feature_set == "native9":
         selected_names = NATIVE9_FACTORS
     elif feature_set == "alpha24_micro":
         selected_names = ALPHA24_FACTORS
     elif feature_set == "alpha36_enriched":
         selected_names = ALPHA36_FACTORS
+    elif feature_set == "alpha64_hf_microstructure":
+        selected_names = ALPHA64_HF_FACTORS
+    elif feature_set == "alpha_v5_hf_fund":
+        selected_names = ALPHA64_V5_HF_FUND_FACTORS
+    elif feature_set == "alpha_v6_compact_smart":
+        selected_names = ALPHA48_V6_COMPACT_SMART_FACTORS
+    elif feature_set == "alpha_v8_deep_elite":
+        selected_names = ALPHA51_V8_DEEP_ELITE_FACTORS
     else:
         selected_names = ALPHA48_FACTORS
     multi_idx = pd.MultiIndex.from_product(
@@ -743,7 +1016,10 @@ def preprocess_cross_section(
             if design is not None and pinv is not None:
                 col = col - design @ (pinv @ col)
             std = float(np.std(col))
-            z = (col - float(np.mean(col))) / (std + 1e-8) if std > 1e-10 else np.zeros(n_rows)
+            if not finite_any[j] or std <= 1e-10:
+                out[:, j] = 0.0
+                continue
+            z = (col - float(np.mean(col))) / (std + 1e-8)
             order = np.argsort(np.argsort(col))
             rank_norm = (order / max(n_rows - 1, 1) - 0.5) * 2.0
             out[:, j] = 0.65 * z + 0.35 * rank_norm
@@ -896,7 +1172,14 @@ class WalkForwardSignalEngine:
         # Require full 61-session warmup so 60-day factors are populated
         core_cols = (
             list(ALPHA36_FACTORS)
-            if self.config.feature_set == "alpha48_nextgen"
+            if self.config.feature_set
+            in {
+                "alpha48_nextgen",
+                "alpha64_hf_microstructure",
+                "alpha_v5_hf_fund",
+                "alpha_v6_compact_smart",
+                "alpha_v8_deep_elite",
+            }
             else list(raw_factors.columns)
         )
         valid_rows = raw_factors[core_cols].notna().sum(axis=1) >= len(core_cols)
@@ -1222,12 +1505,19 @@ class WalkForwardSignalEngine:
         y_val: pd.Series | None,
         *,
         seed_offset: int,
-    ) -> tuple[tuple[Any, Any], np.ndarray]:
+    ) -> tuple[list[tuple[str, Any, float]], np.ndarray]:
         from sklearn.linear_model import Ridge
 
         np_dtype = np.float32 if len(x_train) > 500_000 else float
         x_np = np.nan_to_num(x_train.to_numpy(dtype=np_dtype), nan=0.0)
         y_np = y_train.to_numpy(dtype=np_dtype)
+        xv = (
+            np.nan_to_num(x_val.to_numpy(dtype=np_dtype), nan=0.0)
+            if (x_val is not None and y_val is not None and len(x_val) >= 30)
+            else None
+        )
+        yv = y_val.to_numpy(dtype=np_dtype) if xv is not None and y_val is not None else None
+
         sample_weight: np.ndarray | None = None
         if (
             self.config.recency_halflife_sessions is not None
@@ -1237,16 +1527,16 @@ class WalkForwardSignalEngine:
         ):
             dts = x_train.index.get_level_values("datetime")
             age_cal_days = (dts.max() - dts).days.to_numpy(dtype=np_dtype)
-            # ~1.45 calendar days per trading session; strictly causal within fit_slice
             halflife_cal = float(self.config.recency_halflife_sessions) * 1.45
             sample_weight = np.power(0.5, age_cal_days / halflife_cal).astype(np_dtype)
 
-        lgb_model: Any = None
-        ridge_model: Any = None
-        imp = np.zeros(x_np.shape[1], dtype=float)
+        fam = self.config.model_family
+        is_baseline_1d = self.config.label_mode == "close_to_close_1d"
+        fitted: list[tuple[str, Any, float]] = []
+        imp_parts: list[tuple[np.ndarray, float]] = []
 
-        if self.config.model_family in {"lgbm", "lgbm_ridge_ensemble"}:
-            is_baseline_1d = self.config.label_mode == "close_to_close_1d"
+        if fam in {"lgbm", "lgbm_ridge_ensemble", "lgbm_xgb_cat_ridge"}:
+            w_lgb = 1.0 if fam == "lgbm" else (0.55 if fam == "lgbm_ridge_ensemble" else 0.30)
             try:
                 import lightgbm as lgb
 
@@ -1261,19 +1551,22 @@ class WalkForwardSignalEngine:
                     "colsample_bytree": 0.8 if is_baseline_1d else 0.65,
                     "reg_alpha": 0.0 if is_baseline_1d else 1.0,
                     "reg_lambda": 1.0 if is_baseline_1d else 5.0,
-                    "n_estimators": 240 if self.config.feature_set == "alpha48_nextgen" else 220,
+                    "n_estimators": (
+                        240
+                        if self.config.feature_set
+                        in {"alpha48_nextgen", "alpha64_hf_microstructure", "alpha_v5_hf_fund"}
+                        else 220
+                    ),
                     "random_state": self.config.seed + seed_offset,
                     "n_jobs": -1,
                     "verbose": -1,
                 }
                 if not is_baseline_1d and self.config.lgbm_loss == "huber":
                     params["alpha"] = 1.35
-                lgb_model = lgb.LGBMRegressor(**params)
-                if x_val is not None and y_val is not None and len(x_val) >= 30:
-                    xv = np.nan_to_num(x_val.to_numpy(dtype=np_dtype), nan=0.0)
-                    yv = y_val.to_numpy(dtype=np_dtype)
-                    with warnings.catch_warnings():
-                        warnings.simplefilter("ignore")
+                lgb_model: Any = lgb.LGBMRegressor(**params)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    if xv is not None and yv is not None:
                         lgb_model.fit(
                             x_np,
                             y_np,
@@ -1281,9 +1574,9 @@ class WalkForwardSignalEngine:
                             eval_set=[(xv, yv)],
                             callbacks=[lgb.early_stopping(25, verbose=False)],
                         )
-                else:
-                    lgb_model.fit(x_np, y_np, sample_weight=sample_weight)
-                imp += np.asarray(lgb_model.feature_importances_, dtype=float)
+                    else:
+                        lgb_model.fit(x_np, y_np, sample_weight=sample_weight)
+                lgb_imp = np.asarray(lgb_model.feature_importances_, dtype=float)
             except (ImportError, OSError):
                 from sklearn.ensemble import HistGradientBoostingRegressor
 
@@ -1298,44 +1591,159 @@ class WalkForwardSignalEngine:
                     random_state=self.config.seed + seed_offset,
                 )
                 lgb_model.fit(x_np, y_np, sample_weight=sample_weight)
-                corr_imp = np.array(
-                    [abs(float(np.corrcoef(x_np[:, j], y_np)[0, 1])) for j in range(x_np.shape[1])]
+                lgb_imp = np.nan_to_num(
+                    np.array(
+                        [
+                            abs(float(np.corrcoef(x_np[:, j], y_np)[0, 1]))
+                            for j in range(x_np.shape[1])
+                        ]
+                    ),
+                    nan=0.0,
                 )
-                imp += np.nan_to_num(corr_imp, nan=0.0)
+            fitted.append(("lgbm", lgb_model, w_lgb))
+            imp_parts.append((lgb_imp, w_lgb))
 
-        if self.config.model_family in {"ridge", "lgbm_ridge_ensemble"}:
+        if fam in {"xgb_ridge_ensemble", "lgbm_xgb_cat_ridge"}:
+            w_xgb = 0.55 if fam == "xgb_ridge_ensemble" else 0.25
+            try:
+                import xgboost as xgb
+
+                xgb_obj = (
+                    "reg:pseudohubererror"
+                    if (not is_baseline_1d and self.config.lgbm_loss == "huber")
+                    else "reg:squarederror"
+                )
+                xgb_model = xgb.XGBRegressor(
+                    objective=xgb_obj,
+                    tree_method="hist",
+                    learning_rate=0.03,
+                    max_depth=4,
+                    min_child_weight=45,
+                    subsample=0.8,
+                    colsample_bytree=0.65,
+                    reg_alpha=1.0,
+                    reg_lambda=5.0,
+                    n_estimators=240,
+                    early_stopping_rounds=25 if xv is not None else None,
+                    random_state=self.config.seed + seed_offset + 17,
+                    n_jobs=-1,
+                    verbosity=0,
+                )
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    if xv is not None and yv is not None:
+                        xgb_model.fit(
+                            x_np,
+                            y_np,
+                            sample_weight=sample_weight,
+                            eval_set=[(xv, yv)],
+                            verbose=False,
+                        )
+                    else:
+                        xgb_model.fit(x_np, y_np, sample_weight=sample_weight, verbose=False)
+                fitted.append(("xgb", xgb_model, w_xgb))
+                imp_parts.append((np.asarray(xgb_model.feature_importances_, dtype=float), w_xgb))
+            except (ImportError, OSError):
+                pass
+
+        if fam in {"catboost_ridge_ensemble", "lgbm_xgb_cat_ridge"}:
+            w_cat = 0.55 if fam == "catboost_ridge_ensemble" else 0.25
+            try:
+                from catboost import CatBoostRegressor
+
+                cb_loss = (
+                    "Huber:delta=1.35"
+                    if (not is_baseline_1d and self.config.lgbm_loss == "huber")
+                    else "RMSE"
+                )
+                cb_model = CatBoostRegressor(
+                    loss_function=cb_loss,
+                    learning_rate=0.04,
+                    depth=5,
+                    l2_leaf_reg=6.0,
+                    iterations=320,
+                    random_seed=self.config.seed + seed_offset + 31,
+                    thread_count=-1,
+                    verbose=False,
+                )
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    if xv is not None and yv is not None:
+                        cb_model.fit(
+                            x_np,
+                            y_np,
+                            sample_weight=sample_weight,
+                            eval_set=(xv, yv),
+                            early_stopping_rounds=30,
+                            verbose=False,
+                        )
+                    else:
+                        cb_model.fit(x_np, y_np, sample_weight=sample_weight, verbose=False)
+                fitted.append(("catboost", cb_model, w_cat))
+                cb_imp = np.asarray(cb_model.get_feature_importance(), dtype=float)
+                imp_parts.append((cb_imp, w_cat))
+            except (ImportError, OSError):
+                pass
+
+        if (
+            fam
+            in {
+                "ridge",
+                "lgbm_ridge_ensemble",
+                "xgb_ridge_ensemble",
+                "catboost_ridge_ensemble",
+                "lgbm_xgb_cat_ridge",
+            }
+            or not fitted
+        ):
+            w_ridge = (
+                1.0
+                if fam == "ridge"
+                else (0.20 if fam == "lgbm_xgb_cat_ridge" else 0.45)
+            )
             ridge_model = Ridge(alpha=60.0, random_state=self.config.seed)
             ridge_model.fit(x_np, y_np, sample_weight=sample_weight)
-            ridge_imp = np.abs(ridge_model.coef_)
-            if imp.sum() > 0 and ridge_imp.sum() > 0:
-                imp = 0.5 * (imp / imp.sum()) + 0.5 * (ridge_imp / ridge_imp.sum())
-            else:
-                imp = ridge_imp
+            fitted.append(("ridge", ridge_model, w_ridge))
+            imp_parts.append((np.abs(ridge_model.coef_), w_ridge))
 
-        return (lgb_model, ridge_model), imp
+        imp = np.zeros(x_np.shape[1], dtype=float)
+        w_sum = 0.0
+        for part_imp, w_m in imp_parts:
+            s_val = float(np.sum(part_imp))
+            if s_val > 0.0:
+                imp += w_m * (part_imp / s_val)
+                w_sum += w_m
+        if w_sum > 0.0:
+            imp /= w_sum
+        return fitted, imp
 
     def _predict_scores(
         self,
-        models: tuple[Any, Any],
+        models: list[tuple[str, Any, float]],
         x_test: pd.DataFrame,
     ) -> pd.Series:
-        lgb_model, ridge_model = models
         x_np = np.nan_to_num(x_test.to_numpy(dtype=float), nan=0.0)
-        raw_parts: list[pd.Series] = []
-        if lgb_model is not None:
-            raw_parts.append(pd.Series(lgb_model.predict(x_np), index=x_test.index))
-        if ridge_model is not None:
-            raw_parts.append(pd.Series(ridge_model.predict(x_np), index=x_test.index))
+        weighted_parts: list[tuple[pd.Series, float]] = []
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            for _name, mdl, weight in models:
+                if mdl is not None and weight > 0.0:
+                    weighted_parts.append(
+                        (pd.Series(mdl.predict(x_np), index=x_test.index), float(weight))
+                    )
 
-        if len(raw_parts) == 1:
-            combined = raw_parts[0]
+        if len(weighted_parts) == 1:
+            combined = weighted_parts[0][0]
         else:
-            # Vectorized cross-sectional z-score blend per day prevents scale dominance
             def _cs_z(s: pd.Series) -> pd.Series:
                 grp = s.groupby(level="datetime")
                 return (s - grp.transform("mean")) / (grp.transform("std").fillna(0.0) + 1e-8)
 
-            combined = 0.55 * _cs_z(raw_parts[0]) + 0.45 * _cs_z(raw_parts[1])
+            total_w = sum(w for _, w in weighted_parts)
+            combined = sum(
+                (_cs_z(s) * (w / total_w) for s, w in weighted_parts),
+                start=pd.Series(0.0, index=x_test.index),
+            )
         return combined.rename("score")
 
 
@@ -1520,9 +1928,10 @@ def run_portfolio_backtest(
     sellability = SellabilityLedger()
     oms = OrderManager(audit)
     fees = FeeSchedule(
-        version="a-share-sim-v1",
+        version="a-share-sim-v2-wan2p5",
         commission_rate=portfolio_config.commission_rate,
         sell_tax_rate=portfolio_config.sell_tax_rate,
+        transfer_rate=portfolio_config.transfer_rate,
         minimum_commission=portfolio_config.minimum_commission,
     )
     gateway = PaperGateway(oms, ledger, audit, fees)
@@ -1533,7 +1942,7 @@ def run_portfolio_backtest(
         max_price_deviation=Decimal("0.05"),
         market_data_max_age=timedelta(hours=24),
         cash_reserve=Decimal("0"),
-        estimated_buy_fee_rate=portfolio_config.commission_rate,
+        estimated_buy_fee_rate=portfolio_config.commission_rate + portfolio_config.transfer_rate,
         minimum_buy_fee=portfolio_config.minimum_commission,
     )
     risk_engine = RiskEngine(limits, audit)

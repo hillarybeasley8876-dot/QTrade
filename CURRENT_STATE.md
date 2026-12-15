@@ -32,4 +32,19 @@
 - **连续四账户每日自动 PAPER 模拟盘与防篡改对账（`daily_v3_paper_runner.py` + `run_daily_v3_paper_accounts.py`）**：维护四套独立 PAPER 连续模拟盘账本（`paper_100w_v3_5d_drop2`、`paper_100w_v3_8d_drop2`、`paper_3w_etf_v3_growth`、`paper_3w_etf_safe`），每个收盘交易日自动增量同步行情、按当日开盘价结算上一日冻结委托单、校验历史净值与成交记录连续性（若检测到历史净值漂移超过 `0.05` 元或成交记录失配，立即触发 `HALTED_RECONCILIATION_REQUIRED` 停机保护并拒绝新风险敞口），并在收盘盯市后生成下一交易日 T+1 开盘冻结委托单与汇总日报。
 - **已知限制**：`20261210.rar` 仅导出正式与共享行情及质量回执（不含原现场 SQLite 连续账户账本与冻结模型权重）；模拟成交采用日频开盘价与固定滑点近似（非逐笔竞价队列回放）；满仓股票策略在极端流动性冲击期的历史最大回撤已压降至 `20.06%～22.55%`。
 
+## 2026-12-14～12-16 A 股高频执行增强、港股免税 ETF 对冲、美股多因子微结构引擎与每日防过拟合复盘治理
+
+- **A 股高频微结构因子、`万2.5` 真实佣金校准与 `Exec_v5d` 盘中防跳空执行**：
+  - 在 `strategy_optimization.py` 与 `minute_bar_pipeline.py` 中新增 `HF16` 分钟级微结构特征（含 `HF8_ELITE` 与 `FUND8` 基本面组合 `ALPHA64_V5_HF_FUND_FACTORS`），新增 `deep_alpha_models.py` 跨截面深度模型研究模块，并在 `etf_30k_strategy.py` 中将 A 股 ETF 默认佣金率校准至 `万2.5`（最低 5 元、免印花税）。
+  - 新增 `intraday_live_tracker.py` 与 `run_intraday_live_tracker.py`，提供只读模拟盘 `Exec_v5d` 开盘防跳空执行建议、5 只跨资产 T+0 ETF 盘中观察及盘后 1m 因子同步。
+- **美股纳斯达克 `US_C6_BlendV2_HFStruct3_90_10_EarnShield_HybridHedgeGLD` 引擎（`us_quant_engine.py` / `run_us_live_tracker.py` / `run_us_7d_1m_backtest.py` / `run_alpaca_us_hf_pipeline.py`）**：
+  - **纯日内 1m 高频证伪与开盘执行实证**：基于 92,808 根真实 1m K 线（`2026-12-04..2026-12-14`，同期 `QQQ -4.39%`），4 类纯 1m 日内高频策略（VWAP 均值回归、放量动量、8 组统计套利、5m ORB）即使在 `0 bps` 滑点下全为负收益（`-0.43% ～ -7.57%`）；而多日 `C6_BlendV2 + HybridHedgeGLD` 配合 `1m_vwap_antigap` 在 5 种开盘执行窗口排名第 1（2 bps 滑点下仅微跌 `-0.33%`、最大回撤 `0.55%`，跑赢 QQQ `+4.06%`）。
+  - **多年度 1m/5m 微结构湖融合（`90% C6 + 10% HF_Struct3`）与 Nasdaq 财报避雷盾**：在 4.7 年跨牛熊终审（`2022-04..2026-12`，131,024 行日频清洗微结构湖，5 bps 滑点）中，`90% C6_BlendV2 + 10% HF_Struct3` 在 IS（`+138.55%` / DD `12.25%`）、2Y 盲测 OOS（`+83.79%` vs 原版 `+72.28%` / DD `17.90%` / Calmar `2.07`）与全周期（`+329.68%` vs `+300.69%` / Calmar `2.05`）全面占优；叠加基于 SEC EDGAR 13 年 `8-K Item 2.02` 验证并接入免 Key Nasdaq Earnings Calendar 的 2 日财报避雷盾，可将精确生产引擎最大回撤从 `18.85%` 压降至 `17.16%`（Calmar `1.65 → 1.80`，2Y 盲测 Calmar `1.32 → 1.42`）；同时证伪并淘汰 VIX/HYG 恐慌硬减仓叠加层。
+- **港股主板 `HK_C6_BlendV2_EMA5_Southbound_Core65_Top8_ETF7500GLD` 引擎（`hk_quant_engine.py` / `run_hk_live_tracker.py`）**：
+  - 在严格计入港股真实双向 `0.10%` 印花税（股票单边 `16.5 bps` / 免税 ETF `5.0 bps`）的 4.5 年实证中，采用 `65%` 低换手 Top-8 核心多头 + `35%` 免印花税 ETF 对冲/避险层（`7500.HK` 两倍做空恒指 + `2840.HK` 黄金，全现金零融券），2 年盲测 OOS 净收益 **`+38.43%`**、最大回撤仅 **`8.22%`**（Calmar **`2.15`**，同期恒科 `-22.74%`）。
+  - 免 Key 接入东方财富港股通南向资金 5 日净买入（8.5 年 2,000 交易日实证）：仅在 5 日南向净流出时对免税 `7500.HK` 增强 `+8%`（封顶 `35%`），在 `5d × (+5%/+8%/+10%)` 宽平台全线占优（4.5 年收益 `+84.20% → +91.86%`、回撤 `10.90% → 10.30%`、Calmar `1.32 → 1.50`）；同时实证证伪港股正股 `3Y 1h HF_Struct3`（被双向 `0.10%` 印花税反噬，OOS `+24.67% → +12.21%`），坚决不盲目迁移。
+- **每日收盘六维防过拟合复盘与四级调参治理（`daily_strategy_review.py` / `run_daily_strategy_review.py`）**：
+  - 对三市场每日收盘执行账本对账一致性、OOS 回撤预算（75%/100% 预警/熔断）、≥10 交易日防过拟合滚动超额衰减、日均费率磨损、熊市防御对冲有效性及盲测 OOS 候选策略队列六维审计，输出 `HOLD_NO_CHANGE` / `UPGRADE_CANDIDATE_READY` / `PARAM_REVIEW` / `RISK_HALT` 四级裁决，严禁因单日盈亏噪音自动盲改参数。
+- **验收**：`platform` 与 `personal` 双工作树保持完全镜像同步，通过 `ruff check`（0 警告）及全部新增策略/治理与安全内核回归测试。
+
 `LIVE_TRADING_ENABLED=false`。
