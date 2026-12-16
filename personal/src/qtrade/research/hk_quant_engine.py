@@ -397,9 +397,9 @@ def fetch_hk_live_quotes_with_vwap(
     tickers: tuple[str, ...] | list[str],
     *,
     timeout: int = 10,
-    prefer_yahoo: bool = True,
+    prefer_yahoo: bool = False,
 ) -> dict[str, dict[str, Any]]:
-    """Fetch live HK quotes + running VWAP (Yahoo primary, automatic Tencent hkXXXXX fallback)."""
+    """Fetch 1-second real-time HK quotes (Tencent r_hkXXXXX primary, Yahoo fallback)."""
     assert_simulation_safety()
     out: dict[str, dict[str, Any]] = {}
     if prefer_yahoo:
@@ -414,14 +414,18 @@ def fetch_hk_live_quotes_with_vwap(
     if not missing:
         return out
 
-    tc_codes = [HK_TENCENT_CODE.get(tk, f"hk0{tk.split('.')[0]}") for tk in missing]
-    tc_to_tk = {HK_TENCENT_CODE.get(tk, f"hk0{tk.split('.')[0]}"): tk for tk in missing}
+    def _to_rt_hk(tk: str) -> str:
+        raw = HK_TENCENT_CODE.get(tk, f"hk{tk.split('.')[0].zfill(5)}")
+        return raw if raw.startswith("r_") else f"r_{raw}"
+
+    tc_codes = [_to_rt_hk(tk) for tk in missing]
+    tc_to_tk = {_to_rt_hk(tk): tk for tk in missing}
     sess = _get_thread_session()
-    url = TENCENT_BATCH_QUOTE_URL + ",".join(tc_codes)
+    url = f"{TENCENT_BATCH_QUOTE_URL}{','.join(tc_codes)}&_r={int(time.time() * 1000)}"
     text = ""
     for attempt in range(3):
         try:
-            resp = sess.get(url, timeout=timeout)
+            resp = sess.get(url, timeout=timeout, headers={"Cache-Control": "no-cache"})
             resp.raise_for_status()
             resp.encoding = "gbk"
             text = resp.text
@@ -474,8 +478,18 @@ def fetch_hk_live_quotes_with_vwap(
             else 0.0,
             "quote_ts": q_ts,
             "quote_hhmm": hhmm,
-            "source": "tencent_fallback",
+            "source": "tencent_r_hk_rt",
         }
+
+    # Yahoo fallback if any ticker missed Tencent real-time feed
+    still_missing = [tk for tk in tickers if tk not in out]
+    if still_missing and not prefer_yahoo:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futs = [(tk, pool.submit(_fetch_single_yahoo_hk_live_vwap, tk)) for tk in still_missing]
+            for tk, fut in futs:
+                res = fut.result()
+                if res is not None:
+                    out[tk] = res
     return out
 
 
