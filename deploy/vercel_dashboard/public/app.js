@@ -6,11 +6,21 @@ const state = {
   ashareSortKey: "unrealized_pnl_cny",
   positionsFilter: "all",
   positionsSortKey: "abs_weight",
-  refreshIntervalMs: Number(localStorage.getItem("qtrade_refresh_ms") ?? 3000),
+  refreshIntervalMs: Number(localStorage.getItem("qtrade_refresh_ms_v2") ?? 2000),
   inFlight: false,
+  prevPrices: {},
+  tickDelta: {},
+  lastChangedCount: 0,
   palette: localStorage.getItem("qtrade_palette") || "cn",
   timerId: null,
 };
+
+function tickCls(key) {
+  const d = state.tickDelta[key];
+  if (d > 0) return "tick-up";
+  if (d < 0) return "tick-down";
+  return "";
+}
 
 function esc(str) {
   return String(str ?? "")
@@ -85,7 +95,16 @@ function renderSessions(data) {
   const sub = document.getElementById("metaSubtitle");
   if (sub) {
     const dt = new Date(data.generated_at_iso).toLocaleTimeString("zh-CN", { hour12: false });
-    sub.textContent = `最新同步 ${dt} · 实时报价 ${data.live_quote_count} 只 · 延迟 ${data.latency_ms}ms · 数据源 ${data.ledger_source}`;
+    const qc = data.quote_clocks || {};
+    const clockParts = [
+      qc.cn ? `A股 ${qc.cn}` : "",
+      qc.hk ? `港股 ${qc.hk}` : "",
+      qc.us ? `美股 ${qc.us}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const chgNote = state.lastChangedCount > 0 ? ` · 本跳变动 ${state.lastChangedCount} 只` : "";
+    sub.textContent = `同步 ${dt}${clockParts ? ` · 行情时刻 [${clockParts}]` : ""} · 延迟 ${data.latency_ms}ms${chgNote}`;
   }
 }
 
@@ -100,17 +119,17 @@ function renderHeroCards(data) {
     <article class="card">
       <div class="hero-top">
         <span class="market-tag"><span class="flag-chip">CN</span>A股主板 Top-20 v3</span>
-        <span class="regime-pill bull">5天换2 / 8天换2 双轨</span>
+        <span class="regime-pill bull">8天换2 主轨 / 5天换2</span>
       </div>
-      <div class="nav-big">¥${fmtNum(a5.nav_cny)}</div>
+      <div class="nav-big">¥${fmtNum(a8.nav_cny)}</div>
       <div class="pnl-row">
-        <span class="pill-val ${bgDirCls(a5.total_pnl_cny)}">累计 ${fmtPct(a5.total_return_pct)} (${fmtSigned(a5.total_pnl_cny, "¥", 0)})</span>
-        <span class="${dirCls(a5.today_pnl_cny)}">今日 ${fmtSigned(a5.today_pnl_cny, "¥", 0)} (${fmtPct(a5.today_return_pct)})</span>
+        <span class="pill-val ${bgDirCls(a8.live_watch_pnl_cny)}">12-15跟盘以来 ${fmtPct(a8.live_watch_return_pct)} (${fmtSigned(a8.live_watch_pnl_cny, "¥", 0)})</span>
+        <span class="${dirCls(a8.today_pnl_cny)}">今日 ${fmtSigned(a8.today_pnl_cny, "¥", 0)} (${fmtPct(a8.today_return_pct)})</span>
       </div>
       <div class="hero-metrics">
         <div class="hm-item">
-          <span class="hm-label">8天换2高收益版净值</span>
-          <span class="hm-val ${dirCls(a8.total_pnl_cny)}">¥${fmtNum(a8.nav_cny, 0)} (${fmtPct(a8.total_return_pct)})</span>
+          <span class="hm-label">11-02起连续回放+实盘 (8d / 5d)</span>
+          <span class="hm-val ${dirCls(a8.total_pnl_cny)}">${fmtPct(a8.total_return_pct)} / ¥${fmtNum(a5.nav_cny, 0)} (${fmtPct(a5.total_return_pct)})</span>
         </div>
         <div class="hm-item">
           <span class="hm-label">沪深300 今日基准</span>
@@ -599,8 +618,8 @@ function renderPositionsBoard(data) {
             </td>
             <td class="num">${fmtNum(r.shares, 0)}</td>
             <td class="num">${fmtNum(r.entry_px, r.pxDigits)}</td>
-            <td class="num"><strong>${fmtNum(r.last_px, r.pxDigits)}</strong></td>
-            <td class="num ${dirCls(r.chg_pct)}">${fmtPct(r.chg_pct)}</td>
+            <td class="num ${tickCls(r.symbol)}"><strong>${fmtNum(r.last_px, r.pxDigits)}</strong></td>
+            <td class="num ${dirCls(r.chg_pct)} ${tickCls(r.symbol)}">${fmtPct(r.chg_pct)}</td>
             <td class="num">${esc(r.mvText)}</td>
             <td class="num ${dirCls(r.pnl)}">${esc(r.pnlText)}</td>
           </tr>`;
@@ -648,9 +667,9 @@ function renderAShareTab(data) {
       <div class="sub ${dirCls(acc.today_return_pct)}">${fmtPct(acc.today_return_pct)} (昨收 ¥${fmtNum(acc.prev_nav_cny, 0)})</div>
     </div>
     <div class="mini-kpi">
-      <div class="label">自 11-02 累计收益</div>
-      <div class="value ${dirCls(acc.total_pnl_cny)}">${fmtPct(acc.total_return_pct)}</div>
-      <div class="sub ${dirCls(acc.total_pnl_cny)}">${fmtSigned(acc.total_pnl_cny, "¥", 0)}</div>
+      <div class="label">12-15 实盘跟盘以来</div>
+      <div class="value ${dirCls(acc.live_watch_pnl_cny)}">${fmtPct(acc.live_watch_return_pct)}</div>
+      <div class="sub ${dirCls(acc.live_watch_pnl_cny)}">${fmtSigned(acc.live_watch_pnl_cny, "¥", 0)} · 11-02连续 ${fmtPct(acc.total_return_pct)}</div>
     </div>
     <div class="mini-kpi">
       <div class="label">实盘最大回撤</div>
@@ -675,8 +694,8 @@ function renderAShareTab(data) {
         <td class="num"><strong>${fmtNum(h.weight_pct ?? (acc.nav_cny > 0 ? (h.market_value_cny / acc.nav_cny) * 100 : 0), 2)}%</strong></td>
         <td class="num">${fmtNum(h.quantity, 0)}</td>
         <td class="num">${fmtNum(h.avg_cost, 2)}</td>
-        <td class="num"><strong>${fmtNum(h.last_px, 2)}</strong></td>
-        <td class="num ${dirCls(h.chg_pct)}">${fmtPct(h.chg_pct)}</td>
+        <td class="num ${tickCls(h.symbol)}"><strong>${fmtNum(h.last_px, 2)}</strong></td>
+        <td class="num ${dirCls(h.chg_pct)} ${tickCls(h.symbol)}">${fmtPct(h.chg_pct)}</td>
         <td class="num">${fmtNum(h.market_value_cny, 0)}</td>
         <td class="num ${dirCls(h.today_pnl_cny)}">${fmtSigned(h.today_pnl_cny, "", 0)}</td>
         <td class="num ${dirCls(h.unrealized_pnl_cny)}">${fmtSigned(h.unrealized_pnl_cny, "", 0)} (${fmtPct(h.unrealized_pct)})</td>
@@ -721,8 +740,8 @@ function renderHKTab(data) {
           <td class="num"><strong>${fmtNum(p.weight_pct ?? (hk.nav_hkd > 0 ? (p.market_value_hkd / hk.nav_hkd) * 100 : 0), 2)}%</strong></td>
           <td class="num">${fmtNum(p.shares, 0)}</td>
           <td class="num">${fmtNum(p.entry_px, 3)}</td>
-          <td class="num"><strong>${fmtNum(p.last_px, 3)}</strong></td>
-          <td class="num ${dirCls(p.today_chg_pct)}">${fmtPct(p.today_chg_pct)}</td>
+          <td class="num ${tickCls(p.ticker)}"><strong>${fmtNum(p.last_px, 3)}</strong></td>
+          <td class="num ${dirCls(p.today_chg_pct)} ${tickCls(p.ticker)}">${fmtPct(p.today_chg_pct)}</td>
           <td class="num">${fmtNum(p.market_value_hkd, 0)}</td>
           <td class="num ${dirCls(p.unrealized_pnl_hkd)}">${fmtSigned(p.unrealized_pnl_hkd, "", 0)} (${fmtPct(p.unrealized_pct)})</td>
         </tr>`;
@@ -765,8 +784,8 @@ function renderUSTab(data) {
           <td class="num"><strong>${fmtNum(p.weight_pct ?? (us.nav_usd > 0 ? (p.market_value_usd / us.nav_usd) * 100 : 0), 2)}%</strong></td>
           <td class="num">${fmtNum(p.shares, 0)}</td>
           <td class="num">${fmtNum(p.entry_px, 2)}</td>
-          <td class="num"><strong>${fmtNum(p.last_px, 2)}</strong></td>
-          <td class="num ${dirCls(p.today_chg_pct)}">${fmtPct(p.today_chg_pct)}</td>
+          <td class="num ${tickCls(p.ticker)}"><strong>${fmtNum(p.last_px, 2)}</strong></td>
+          <td class="num ${dirCls(p.today_chg_pct)} ${tickCls(p.ticker)}">${fmtPct(p.today_chg_pct)}</td>
           <td class="num">${fmtNum(p.market_value_usd, 0)}</td>
           <td class="num ${dirCls(p.unrealized_pnl_usd)}">${fmtSigned(p.unrealized_pnl_usd, "$", 2)} (${fmtPct(p.unrealized_pct)})</td>
         </tr>`;
@@ -1065,6 +1084,32 @@ function showDashboardShell() {
   document.getElementById("dashboardShell").classList.remove("hidden");
 }
 
+function computeTickDeltas(json) {
+  const nextPrices = {};
+  const delta = {};
+  let changed = 0;
+  const record = (sym, px) => {
+    const val = Number(px);
+    if (!sym || !Number.isFinite(val)) return;
+    nextPrices[sym] = val;
+    if (sym in state.prevPrices) {
+      const diff = val - state.prevPrices[sym];
+      if (Math.abs(diff) > 1e-6) {
+        delta[sym] = diff;
+        changed += 1;
+      }
+    }
+  };
+  for (const acc of Object.values(json.ashare?.accounts || {})) {
+    for (const h of acc.holdings || []) record(h.symbol, h.last_px);
+  }
+  for (const p of json.hk?.positions || []) record(p.ticker, p.last_px);
+  for (const p of json.us?.positions || []) record(p.ticker, p.last_px);
+  state.prevPrices = nextPrices;
+  state.tickDelta = delta;
+  state.lastChangedCount = changed;
+}
+
 async function fetchLive({ force = false } = {}) {
   if (!state.authenticated) return;
   if (state.inFlight) return;
@@ -1074,7 +1119,8 @@ async function fetchLive({ force = false } = {}) {
   const errEl = document.getElementById("errorBanner");
   if (btn && force) btn.disabled = true;
   try {
-    const res = await fetch("/api/live", { cache: "no-store", credentials: "same-origin" });
+    const qs = `?_t=${Date.now()}${force ? "&force=1" : ""}`;
+    const res = await fetch(`/api/live${qs}`, { cache: "no-store", credentials: "same-origin" });
     if (res.status === 401) {
       showLoginGate("会话已过期，请重新登录");
       return;
@@ -1083,6 +1129,7 @@ async function fetchLive({ force = false } = {}) {
     if (!res.ok || !json.ok) {
       throw new Error(json.error || `HTTP ${res.status}`);
     }
+    computeTickDeltas(json);
     state.data = json;
     errEl.classList.add("hidden");
     renderAll();
@@ -1096,8 +1143,8 @@ async function fetchLive({ force = false } = {}) {
 }
 
 function applyRefreshUI() {
-  const validRates = [0, 3000, 5000, 10000];
-  if (!validRates.includes(state.refreshIntervalMs)) state.refreshIntervalMs = 3000;
+  const validRates = [0, 1000, 2000, 3000, 5000];
+  if (!validRates.includes(state.refreshIntervalMs)) state.refreshIntervalMs = 2000;
   document.querySelectorAll("#refreshGroup .rate-btn").forEach((b) => {
     b.classList.toggle("active", Number(b.dataset.ms) === state.refreshIntervalMs);
   });
@@ -1216,7 +1263,7 @@ function initInteractions() {
     const btn = ev.target.closest("button[data-ms]");
     if (!btn) return;
     state.refreshIntervalMs = Number(btn.dataset.ms);
-    localStorage.setItem("qtrade_refresh_ms", String(state.refreshIntervalMs));
+    localStorage.setItem("qtrade_refresh_ms_v2", String(state.refreshIntervalMs));
     restartTimer();
     if (state.refreshIntervalMs > 0) fetchLive({ force: true });
   });

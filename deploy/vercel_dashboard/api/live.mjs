@@ -2,8 +2,109 @@ import { metric } from "@vercel/functions";
 import { verifySessionRequest } from "./_auth.mjs";
 import { BASE_SNAPSHOT } from "./_snapshot.mjs";
 
-// Optional 60s in-memory cache for GitHub private repo live ledger refreshes
+// Optional 15s in-memory cache for GitHub private repo live ledger refreshes (bypassed on ?force=1)
 let githubLedgerCache = { ts: 0, hk: null, us: null, ashareSnap: null, dailyReview: null };
+
+function formatTencentTime(raw) {
+  const s = String(raw || "").trim();
+  if (/^\d{14}$/.test(s)) {
+    return `${s.slice(8, 10)}:${s.slice(10, 12)}:${s.slice(12, 14)}`;
+  }
+  const m = s.match(/(\d{2}:\d{2}:\d{2})/);
+  return m ? m[1] : "";
+}
+
+function parseTimestampMs(val) {
+  if (!val) return 0;
+  const t = Date.parse(String(val));
+  return Number.isFinite(t) ? t : 0;
+}
+
+function pickNewer(remoteObj, localObj, keys) {
+  if (!remoteObj) return localObj;
+  if (!localObj) return remoteObj;
+  const getTs = (obj) => {
+    for (const k of keys) {
+      const ms = parseTimestampMs(obj?.[k]);
+      if (ms > 0) return ms;
+    }
+    return 0;
+  };
+  return getTs(remoteObj) >= getTs(localObj) ? remoteObj : localObj;
+}
+
+function applyIntradayExecEvents(baseAccounts, events, shanghaiDate, lastSettledSession) {
+  const cloned = {};
+  for (const [k, acc] of Object.entries(baseAccounts || {})) {
+    cloned[k] = {
+      ...acc,
+      holdings: (acc.holdings || []).map((h) => ({ ...h })),
+      equity_curve: [...(acc.equity_curve || [])],
+    };
+  }
+  if (!Array.isArray(events) || !events.length) return cloned;
+  if (lastSettledSession && shanghaiDate <= lastSettledSession) return cloned;
+
+  // Determine target account (default top20_v3_8d_drop2 if any sell symbol matches it)
+  const targetKey =
+    events.find((e) => e.account_id && cloned[e.account_id])?.account_id ||
+    (events.some(
+      (e) =>
+        String(e.action || "").includes("SELL") &&
+        (cloned.top20_v3_8d_drop2?.holdings || []).some((h) => h.symbol === e.symbol),
+    )
+      ? "top20_v3_8d_drop2"
+      : events.some(
+            (e) =>
+              String(e.action || "").includes("SELL") &&
+              (cloned.top20_v3_5d_drop2?.holdings || []).some((h) => h.symbol === e.symbol),
+          )
+        ? "top20_v3_5d_drop2"
+        : null);
+
+  if (!targetKey || !cloned[targetKey]) return cloned;
+  const acc = cloned[targetKey];
+  const bySym = new Map(acc.holdings.map((h) => [h.symbol, h]));
+  let cash = Number(acc.cash_cny || 0);
+
+  for (const ev of events) {
+    const act = String(ev.action || "");
+    const sym = String(ev.symbol || "");
+    const qty = Number(ev.quantity || 0);
+    const px = Number(ev.exec_px || 0);
+    if (!sym || qty <= 0 || px <= 0) continue;
+
+    if (act.includes("SELL") && bySym.has(sym)) {
+      const existing = bySym.get(sym);
+      const sellQty = Math.min(qty, Number(existing.quantity || qty));
+      const gross = sellQty * px;
+      const fee = Math.max(5, gross * 0.00025) + gross * 0.00051;
+      cash += gross - fee;
+      if (sellQty >= Number(existing.quantity || 0)) {
+        bySym.delete(sym);
+      } else {
+        existing.quantity -= sellQty;
+      }
+    } else if (act.includes("BUY")) {
+      const gross = qty * px;
+      const fee = Math.max(5, gross * 0.00025) + gross * 0.00001;
+      cash -= gross + fee;
+      bySym.set(sym, {
+        symbol: sym,
+        name: ev.name || sym,
+        quantity: qty,
+        avg_cost: px,
+        prev_close: px,
+        held_sessions: 0,
+        bought_today: true,
+      });
+    }
+  }
+
+  acc.cash_cny = round2(cash);
+  acc.holdings = Array.from(bySym.values());
+  return cloned;
+}
 
 function round2(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
@@ -38,13 +139,16 @@ async function fetchTencentQuotes(codes) {
 
   await Promise.allSettled(
     chunks.map(async (chunk) => {
-      const url = `https://qt.gtimg.cn/q=${chunk.join(",")}`;
+      const url = `https://qt.gtimg.cn/q=${chunk.join(",")}&_r=${Date.now()}`;
       const res = await fetchWithTimeout(
         url,
         {
+          cache: "no-store",
           headers: {
             "User-Agent": "Mozilla/5.0 (compatible; QTradeDashboard/1.0)",
             Referer: "https://gu.qq.com/",
+            "Cache-Control": "no-cache, no-store",
+            Pragma: "no-cache",
           },
         },
         4000,
@@ -87,6 +191,7 @@ async function fetchTencentQuotes(codes) {
           open: Number.isFinite(open) && open > 0 ? open : last,
           chgPct: round2(chgPct),
           time: timeStr,
+          quoteTime: formatTencentTime(timeStr),
           source: "tencent_rt",
         };
       }
@@ -108,14 +213,16 @@ function usTickerToTencent(tk) {
 async function fetchYahooSingleQuote(ticker) {
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
     ticker,
-  )}?interval=1m&range=1d`;
+  )}?interval=1m&range=1d&_r=${Date.now()}`;
   const res = await fetchWithTimeout(
     url,
     {
+      cache: "no-store",
       headers: {
         "User-Agent":
           "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
         Accept: "application/json",
+        "Cache-Control": "no-cache",
       },
     },
     4500,
@@ -155,20 +262,20 @@ async function fetchYahooBatchQuotes(tickers) {
   return out;
 }
 
-async function maybeFetchGithubLedgers() {
+async function maybeFetchGithubLedgers(forceRefresh = false) {
   const token = process.env.CLOUD_REPO_READ_TOKEN;
   if (!token) return null;
   const now = Date.now();
-  if (now - githubLedgerCache.ts < 60_000 && (githubLedgerCache.hk || githubLedgerCache.us)) {
+  if (!forceRefresh && now - githubLedgerCache.ts < 15_000 && (githubLedgerCache.hk || githubLedgerCache.us)) {
     return githubLedgerCache;
   }
 
-  const repo = (process.env.CLOUD_REPO || BASE_SNAPSHOT.cloud_repo || "").trim();
-  if (!repo) return null;
+  const repo = process.env.CLOUD_REPO || BASE_SNAPSHOT.cloud_repo || "";
   const headers = {
     Authorization: `Bearer ${token}`,
     Accept: "application/vnd.github.raw+json",
     "User-Agent": "QTradeDashboard/1.0",
+    "Cache-Control": "no-cache",
   };
   const paths = [
     ["hk", "platform/runtime/hk_live/hk_paper_ledger.json"],
@@ -276,6 +383,7 @@ function markAShareAccount(acc, tencentQuotes, todayDateStr) {
       prev_close: round4(prevClose),
       last_px: round4(last),
       chg_pct: round2(chgPct),
+      quote_time: q?.quoteTime || "",
       market_value_cny: round2(marketValue),
       unrealized_pnl_cny: round2(unrealizedPnl),
       unrealized_pct: round2(unrealizedPct),
@@ -292,6 +400,12 @@ function markAShareAccount(acc, tencentQuotes, todayDateStr) {
   const totalRetPct = acc.opening_cash_cny > 0 ? (totalPnl / acc.opening_cash_cny) * 100 : 0;
   const todayPnl = nav - acc.prev_nav_cny;
   const todayRetPct = acc.prev_nav_cny > 0 ? (todayPnl / acc.prev_nav_cny) * 100 : 0;
+
+  // Separate true live-watch P&L (since 2026-12-15 open / 2026-12-14 close) from pre-live replay
+  const liveBasePt = (acc.equity_curve || []).find((p) => p.date === "2026-12-14");
+  const liveBaseNav = liveBasePt ? Number(liveBasePt.nav) : Number(acc.prev_nav_cny);
+  const liveWatchPnl = nav - liveBaseNav;
+  const liveWatchRetPct = liveBaseNav > 0 ? (liveWatchPnl / liveBaseNav) * 100 : 0;
 
   for (const h of holdings) {
     h.weight_pct = nav > 0 ? round2((h.market_value_cny / nav) * 100) : 0;
@@ -322,6 +436,10 @@ function markAShareAccount(acc, tencentQuotes, todayDateStr) {
     total_return_pct: round2(totalRetPct),
     today_pnl_cny: round2(todayPnl),
     today_return_pct: round2(todayRetPct),
+    live_watch_start_date: "2026-12-15",
+    live_watch_base_nav_cny: round2(liveBaseNav),
+    live_watch_pnl_cny: round2(liveWatchPnl),
+    live_watch_return_pct: round2(liveWatchRetPct),
     max_drawdown_pct: acc.max_drawdown_pct,
     holdings_count: holdings.length,
     live_quote_hits: liveHits,
@@ -366,6 +484,7 @@ function markHKLedger(hkLedger, tencentQuotes, yahooQuotes) {
       entry_px: round4(p.entry_px),
       last_px: round4(last),
       today_chg_pct: round2(chgPct),
+      quote_time: tq?.quoteTime || "",
       market_value_hkd: round2(marketValue),
       unrealized_pnl_hkd: round2(unrealizedPnl),
       unrealized_pct: round2(unrealizedPct),
@@ -456,6 +575,7 @@ function markUSLedger(usLedger, tencentQuotes, yahooQuotes) {
       entry_px: round3(p.entry_px),
       last_px: round3(last),
       today_chg_pct: round2(chgPct),
+      quote_time: tencentQuotes[usTickerToTencent(p.ticker)]?.quoteTime || "",
       market_value_usd: round2(marketValue),
       unrealized_pnl_usd: round2(unrealizedPnl),
       unrealized_pct: round2(unrealizedPct),
@@ -549,11 +669,38 @@ export async function GET(request) {
     );
   }
   try {
-    // 1. Optional live ledger refresh from private GitHub repo (falls back cleanly to snapshot)
-    const ghLedgers = await maybeFetchGithubLedgers();
-    const hkLedger = ghLedgers?.hk || BASE_SNAPSHOT.hk;
-    const usLedger = ghLedgers?.us || BASE_SNAPSHOT.us;
-    const ashareAccounts = BASE_SNAPSHOT.ashare.accounts;
+    const reqUrl = new URL(request.url);
+    const forceRefresh = reqUrl.searchParams.get("force") === "1";
+
+    const now = new Date();
+    const shanghaiParts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(now);
+
+    // 1. Optional live ledger refresh from private GitHub repo — ALWAYS pick newer timestamp
+    const ghLedgers = await maybeFetchGithubLedgers(forceRefresh);
+    const hkLedger = pickNewer(ghLedgers?.hk, BASE_SNAPSHOT.hk, ["updated_at_hk", "updated_at_shanghai"]);
+    const usLedger = pickNewer(ghLedgers?.us, BASE_SNAPSHOT.us, ["updated_at_shanghai", "updated_at_et"]);
+    const dailyReview = pickNewer(ghLedgers?.dailyReview, BASE_SNAPSHOT.daily_review, [
+      "generated_at_shanghai",
+      "review_date",
+    ]);
+
+    const ghEventsDate = String(ghLedgers?.ashareSnap?.updated_at_shanghai || "").slice(0, 10);
+    const activeExecEvents =
+      ghEventsDate === shanghaiParts && Array.isArray(ghLedgers?.ashareSnap?.events) && ghLedgers.ashareSnap.events.length
+        ? ghLedgers.ashareSnap.events
+        : BASE_SNAPSHOT.ashare.today_exec_v5d_events || [];
+
+    const ashareAccounts = applyIntradayExecEvents(
+      BASE_SNAPSHOT.ashare.accounts,
+      activeExecEvents,
+      shanghaiParts,
+      BASE_SNAPSHOT.ashare.last_settled_session,
+    );
 
     // 2. Collect all tickers across CN, HK, US
     const cnCodes = ["sh000300", "sh000001", "sz399006"];
@@ -590,14 +737,6 @@ export async function GET(request) {
       ...usTickers.filter((tk) => !tencentQuotes[usTickerToTencent(tk)]),
     ];
     const yahooFallback = missedYahoo.length ? await fetchYahooBatchQuotes(missedYahoo) : {};
-
-    const now = new Date();
-    const shanghaiParts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Shanghai",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(now);
 
     const markedAShare = {};
     for (const [k, acc] of Object.entries(ashareAccounts)) {
@@ -638,7 +777,12 @@ export async function GET(request) {
       shanghai_date: shanghaiParts,
       latency_ms: latencyMs,
       live_quote_count: Object.keys(tencentQuotes).length + Object.keys(yahooFallback).length,
-      ledger_source: ghLedgers ? "github_live" : "cloud_snapshot",
+      quote_clocks: {
+        cn: csi300?.quoteTime || sse?.quoteTime || "",
+        hk: tencentQuotes[hkTickerToTencent("2800.HK")]?.quoteTime || "",
+        us: tencentQuotes[usTickerToTencent("QQQ")]?.quoteTime || "",
+      },
+      ledger_source: ghLedgers ? "github+snapshot_merged" : "cloud_snapshot",
       sessions: getMarketSessions(now),
       ashare: {
         inception_date: BASE_SNAPSHOT.ashare.inception_date,
@@ -649,14 +793,13 @@ export async function GET(request) {
         },
         accounts: markedAShare,
         t0_etfs: t0Etfs,
-        today_exec_v5d_events:
-          ghLedgers?.ashareSnap?.events || BASE_SNAPSHOT.ashare.today_exec_v5d_events,
+        today_exec_v5d_events: activeExecEvents,
       },
       hk: hkMarked,
       us: usMarked,
       benchmarks_oos: BASE_SNAPSHOT.benchmarks_oos,
       us_7d_1m_audit: BASE_SNAPSHOT.us_7d_1m_audit,
-      daily_review: ghLedgers?.dailyReview || BASE_SNAPSHOT.daily_review || null,
+      daily_review: dailyReview || null,
       cloud_schedule: [
         { bjt: "09:32", market: "A股 + 港股", action: "开盘计划执行 & 防跳空评估" },
         { bjt: "10:16", market: "港股", action: "10:15 防跳空截止成交 & 早盘盯市" },

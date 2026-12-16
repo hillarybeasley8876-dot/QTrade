@@ -90,9 +90,10 @@
           </button>
           <div class="refresh-group" id="refreshGroup" title="切换自动刷新频率（后台标签页自动暂停以节省额度）">
             <span class="pulse-dot" id="pulseDot"></span>
-            <button type="button" class="rate-btn active" data-ms="3000">3s</button>
+            <button type="button" class="rate-btn" data-ms="1000">1s</button>
+            <button type="button" class="rate-btn active" data-ms="2000">2s</button>
+            <button type="button" class="rate-btn" data-ms="3000">3s</button>
             <button type="button" class="rate-btn" data-ms="5000">5s</button>
-            <button type="button" class="rate-btn" data-ms="10000">10s</button>
             <button type="button" class="rate-btn" data-ms="0">暂停</button>
           </div>
           <button type="button" class="btn-primary" id="refreshBtn">立即刷新</button>
@@ -428,7 +429,7 @@
               <div>
                 <h2>$0 全天候云端自动跟盘排程（GitHub Actions + Vercel 实时看板）</h2>
                 <p class="card-sub">
-                  私有账本仓库由部署环境变量 CLOUD_REPO 与 CLOUD_REPO_READ_TOKEN 指定 · 本机断网或关机不中断
+                  私有账本仓库：your-private-paper-ledger-repo · 本机断网或关机不中断
                 </p>
               </div>
             </div>

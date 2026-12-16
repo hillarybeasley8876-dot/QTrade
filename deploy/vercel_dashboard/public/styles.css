@@ -1339,6 +1339,32 @@ tbody tr:hover {
   background: #a78bfa;
 }
 
+@keyframes tickUpFlash {
+  0% {
+    background-color: var(--up-bg);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes tickDownFlash {
+  0% {
+    background-color: var(--down-bg);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.tick-up {
+  animation: tickUpFlash 1.2s ease-out;
+}
+
+.tick-down {
+  animation: tickDownFlash 1.2s ease-out;
+}
+
 @media (max-width: 1024px) {
   .kpi-grid,
   .two-col,
