@@ -2,9 +2,12 @@ const state = {
   authenticated: false,
   data: null,
   activeTab: "overview",
-  activeAShareAccount: "top20_v3_5d_drop2",
+  activeAShareAccount: "top20_v3_8d_drop2",
   ashareSortKey: "unrealized_pnl_cny",
-  autoRefresh: true,
+  positionsFilter: "all",
+  positionsSortKey: "abs_weight",
+  refreshIntervalMs: Number(localStorage.getItem("qtrade_refresh_ms") ?? 3000),
+  inFlight: false,
   palette: localStorage.getItem("qtrade_palette") || "cn",
   timerId: null,
 };
@@ -351,6 +354,261 @@ function renderHedgeSummary(data) {
   `;
 }
 
+function renderAllocCard(item) {
+  const longW = Math.max(0, Math.min(100, Number(item.longPct || 0)));
+  const hedgeW = Math.max(0, Math.min(100 - longW, Number(item.hedgePct || 0)));
+  const cashW = Math.max(0, Math.min(100 - longW - hedgeW, Number(item.cashPct || 0)));
+  return `
+    <div class="alloc-box">
+      <div class="alloc-top">
+        <div>
+          <span class="flag-chip">${esc(item.tag)}</span>
+          <strong class="alloc-name">${esc(item.title)}</strong>
+        </div>
+        <span class="alloc-net">净敞口 <strong>${esc(item.netLabel)}</strong></span>
+      </div>
+      <div class="alloc-bar" title="多头 ${longW.toFixed(1)}% / 对冲 ${hedgeW.toFixed(1)}% / 现金 ${cashW.toFixed(1)}%">
+        ${longW > 0.2 ? `<div class="ab-seg ab-long" style="width:${longW.toFixed(1)}%"></div>` : ""}
+        ${hedgeW > 0.2 ? `<div class="ab-seg ab-hedge" style="width:${hedgeW.toFixed(1)}%"></div>` : ""}
+        ${cashW > 0.2 ? `<div class="ab-seg ab-cash" style="width:${cashW.toFixed(1)}%"></div>` : ""}
+      </div>
+      <div class="alloc-foot">
+        <span>多头 <strong>${longW.toFixed(1)}%</strong></span>
+        ${item.hedgeText ? `<span>${esc(item.hedgeText)}</span>` : ""}
+        <span>现金 <strong>${cashW.toFixed(1)}%</strong></span>
+        <span>${esc(item.countLabel)}</span>
+      </div>
+    </div>`;
+}
+
+function renderPositionsBoard(data) {
+  const a8 = data.ashare.accounts.top20_v3_8d_drop2;
+  const a5 = data.ashare.accounts.top20_v3_5d_drop2;
+  const eg = data.ashare.accounts.etf30k_v3_growth;
+  const es = data.ashare.accounts.etf30k_v3_safe;
+  const hk = data.hk;
+  const us = data.us;
+
+  const hkExp = hk.exposure || { long_pct: 65, hedge_etf_pct: 30, cash_pct: 5, net_beta_pct: 5 };
+  const usExp = us.exposure || { long_pct: 20, short_pct: 19, cash_pct: 80, net_pct: 1 };
+  const a8Exp = a8.exposure || { long_pct: 99.9, cash_pct: 0.1, net_pct: 99.9 };
+  const a5Exp = a5.exposure || { long_pct: 99.8, cash_pct: 0.2, net_pct: 99.8 };
+  const egExp = eg.exposure || { long_pct: 90.3, cash_pct: 9.7, net_pct: 90.3 };
+  const esExp = es.exposure || { long_pct: 74.8, cash_pct: 25.2, net_pct: 74.8 };
+
+  const overviewItems = [
+    {
+      tag: "CN",
+      title: "A股 Top-20 (8天换2)",
+      longPct: a8Exp.long_pct,
+      hedgePct: 0,
+      cashPct: a8Exp.cash_pct,
+      netLabel: `+${fmtNum(a8Exp.net_pct, 1)}%`,
+      hedgeText: "满仓轮动",
+      countLabel: `${a8.holdings_count} 只`,
+    },
+    {
+      tag: "HK",
+      title: "港股 Core65 + 7500对冲",
+      longPct: hkExp.long_pct,
+      hedgePct: hkExp.hedge_etf_pct,
+      cashPct: hkExp.cash_pct,
+      netLabel: `${fmtPct(hkExp.net_beta_pct, 1)} Beta`,
+      hedgeText: `7500反指 ${fmtNum(hkExp.hedge_etf_pct, 1)}%`,
+      countLabel: `${hk.positions.length} 只`,
+    },
+    {
+      tag: "US",
+      title: "美股纳指 多空中性",
+      longPct: usExp.long_pct,
+      hedgePct: usExp.short_pct,
+      cashPct: Math.max(0, 100 - usExp.long_pct - usExp.short_pct),
+      netLabel: `${fmtPct(usExp.net_pct, 1)}`,
+      hedgeText: `QQQ空 -${fmtNum(usExp.short_pct, 1)}%`,
+      countLabel: `${us.positions.length} 只`,
+    },
+  ];
+
+  const ovEl = document.getElementById("overviewAllocGrid");
+  if (ovEl) ovEl.innerHTML = overviewItems.map(renderAllocCard).join("");
+
+  const fullItems = [
+    ...overviewItems,
+    {
+      tag: "CN",
+      title: "A股 Top-20 (5天换2)",
+      longPct: a5Exp.long_pct,
+      hedgePct: 0,
+      cashPct: a5Exp.cash_pct,
+      netLabel: `+${fmtNum(a5Exp.net_pct, 1)}%`,
+      hedgeText: "满仓轮动",
+      countLabel: `${a5.holdings_count} 只`,
+    },
+    {
+      tag: "CN",
+      title: "A股 3w 19-ETF 进取",
+      longPct: egExp.long_pct,
+      hedgePct: 0,
+      cashPct: egExp.cash_pct,
+      netLabel: `+${fmtNum(egExp.net_pct, 1)}%`,
+      hedgeText: "国债+红利",
+      countLabel: `${eg.holdings_count} 只`,
+    },
+    {
+      tag: "CN",
+      title: "A股 3w 19-ETF 稳健",
+      longPct: esExp.long_pct,
+      hedgePct: 0,
+      cashPct: esExp.cash_pct,
+      netLabel: `+${fmtNum(esExp.net_pct, 1)}%`,
+      hedgeText: "国债防守",
+      countLabel: `${es.holdings_count} 只`,
+    },
+  ];
+  const fullEl = document.getElementById("positionsAllocGrid");
+  if (fullEl) fullEl.innerHTML = fullItems.map(renderAllocCard).join("");
+
+  // Build unified positions rows
+  const allRows = [];
+  const pushA = (key, label, acc) => {
+    for (const h of acc.holdings || []) {
+      const w = Number(h.weight_pct ?? (acc.nav_cny > 0 ? (h.market_value_cny / acc.nav_cny) * 100 : 0));
+      allRows.push({
+        group: key,
+        groupLabel: label,
+        tag: "CN",
+        symbol: h.symbol,
+        name: h.name || h.symbol,
+        role: h.bought_today ? "今日新进" : "多头",
+        isHedge: false,
+        weight_pct: w,
+        abs_weight: Math.abs(w),
+        shares: h.quantity,
+        entry_px: h.avg_cost,
+        last_px: h.last_px,
+        pxDigits: h.last_px < 5 ? 3 : 2,
+        chg_pct: h.chg_pct,
+        mvText: `¥${fmtNum(h.market_value_cny, 0)}`,
+        pnl: h.unrealized_pnl_cny,
+        pnlText: `${fmtSigned(h.unrealized_pnl_cny, "¥", 0)} (${fmtPct(h.unrealized_pct)})`,
+        unrealized_pct: h.unrealized_pct,
+      });
+    }
+  };
+  pushA("cn_8d", "A股 8天换2", a8);
+  pushA("cn_5d", "A股 5天换2", a5);
+  pushA("cn_etf", "A股 3w ETF进取", eg);
+  pushA("cn_etf", "A股 3w ETF稳健", es);
+
+  for (const p of hk.positions || []) {
+    const isHedge = p.role === "INVERSE_HEDGE_ETF";
+    const w = Number(p.weight_pct ?? (hk.nav_hkd > 0 ? (p.market_value_hkd / hk.nav_hkd) * 100 : 0));
+    allRows.push({
+      group: "hk",
+      groupLabel: "港股 Core65",
+      tag: "HK",
+      symbol: p.ticker,
+      name: p.name || p.ticker,
+      role: isHedge ? "免税反指 -2x" : "Core65 龙头",
+      isHedge,
+      weight_pct: w,
+      abs_weight: Math.abs(w),
+      shares: p.shares,
+      entry_px: p.entry_px,
+      last_px: p.last_px,
+      pxDigits: 3,
+      chg_pct: p.today_chg_pct,
+      mvText: `HK$${fmtNum(p.market_value_hkd, 0)}`,
+      pnl: p.unrealized_pnl_hkd,
+      pnlText: `${fmtSigned(p.unrealized_pnl_hkd, "HK$", 0)} (${fmtPct(p.unrealized_pct)})`,
+      unrealized_pct: p.unrealized_pct,
+    });
+  }
+
+  for (const p of us.positions || []) {
+    const isShort = p.side === "SHORT_HEDGE" || p.shares < 0;
+    const w = Number(p.weight_pct ?? (us.nav_usd > 0 ? (p.market_value_usd / us.nav_usd) * 100 : 0));
+    allRows.push({
+      group: "us",
+      groupLabel: "美股 纳指",
+      tag: "US",
+      symbol: p.ticker,
+      name: isShort ? "纳指100空头对冲" : "低波多头龙头",
+      role: isShort ? "做空对冲" : "多头",
+      isHedge: isShort,
+      weight_pct: w,
+      abs_weight: Math.abs(w),
+      shares: p.shares,
+      entry_px: p.entry_px,
+      last_px: p.last_px,
+      pxDigits: 2,
+      chg_pct: p.today_chg_pct,
+      mvText: `$${fmtNum(p.market_value_usd, 0)}`,
+      pnl: p.unrealized_pnl_usd,
+      pnlText: `${fmtSigned(p.unrealized_pnl_usd, "$", 2)} (${fmtPct(p.unrealized_pct)})`,
+      unrealized_pct: p.unrealized_pct,
+    });
+  }
+
+  const filters = [
+    ["all", `全部主仓 (${allRows.filter((r) => r.group !== "cn_5d").length})`],
+    ["us", `美股 (${us.positions.length})`],
+    ["hk", `港股 (${hk.positions.length})`],
+    ["cn_8d", `A股 8天换2 (${a8.holdings.length})`],
+    ["cn_5d", `A股 5天换2 (${a5.holdings.length})`],
+    ["cn_etf", `A股 3w ETF (${eg.holdings.length + es.holdings.length})`],
+  ];
+  const filterEl = document.getElementById("positionsFilterPills");
+  if (filterEl) {
+    filterEl.innerHTML = filters
+      .map(
+        ([k, lbl]) =>
+          `<button class="chip ${state.positionsFilter === k ? "active" : ""}" data-pfilter="${k}">${esc(lbl)}</button>`,
+      )
+      .join("");
+  }
+
+  let shown =
+    state.positionsFilter === "all"
+      ? allRows.filter((r) => r.group !== "cn_5d")
+      : allRows.filter((r) => r.group === state.positionsFilter);
+  shown = [...shown].sort(
+    (a, b) => Number(b[state.positionsSortKey] || 0) - Number(a[state.positionsSortKey] || 0),
+  );
+
+  const badgeEl = document.getElementById("positionsCountBadge");
+  if (badgeEl) {
+    badgeEl.innerHTML = `<span class="sess-pill">当前展示 <strong>${shown.length}</strong> 条实时持仓</span>`;
+  }
+
+  const tbody = document.getElementById("unifiedPositionsBody");
+  if (tbody) {
+    tbody.innerHTML = shown
+      .map((r) => {
+        const barW = Math.min(100, r.abs_weight * 2.5);
+        return `
+          <tr>
+            <td><span class="flag-chip">${esc(r.tag)}</span> <span style="font-size:12px;color:var(--muted)">${esc(r.groupLabel)}</span></td>
+            <td><span class="sym-code">${esc(r.symbol)}</span><span class="sym-name">${esc(r.name)}</span></td>
+            <td><span class="role-tag ${r.isHedge ? "hedge" : ""}">${esc(r.role)}</span></td>
+            <td class="num">
+              <div class="wt-cell">
+                <span>${r.weight_pct >= 0 ? "" : "-"}${Math.abs(r.weight_pct).toFixed(2)}%</span>
+                <div class="wt-track"><div class="wt-fill ${r.isHedge ? "is-hedge" : ""}" style="width:${barW.toFixed(1)}%"></div></div>
+              </div>
+            </td>
+            <td class="num">${fmtNum(r.shares, 0)}</td>
+            <td class="num">${fmtNum(r.entry_px, r.pxDigits)}</td>
+            <td class="num"><strong>${fmtNum(r.last_px, r.pxDigits)}</strong></td>
+            <td class="num ${dirCls(r.chg_pct)}">${fmtPct(r.chg_pct)}</td>
+            <td class="num">${esc(r.mvText)}</td>
+            <td class="num ${dirCls(r.pnl)}">${esc(r.pnlText)}</td>
+          </tr>`;
+      })
+      .join("");
+  }
+}
+
 function renderAShareTab(data) {
   const accounts = data.ashare.accounts;
   const pillsEl = document.getElementById("ashareAccountPills");
@@ -414,6 +672,7 @@ function renderAShareTab(data) {
           <span class="sym-name">${esc(h.name)}</span>
           ${h.bought_today ? '<span class="role-tag new" style="margin-left:5px">今日新进</span>' : ""}
         </td>
+        <td class="num"><strong>${fmtNum(h.weight_pct ?? (acc.nav_cny > 0 ? (h.market_value_cny / acc.nav_cny) * 100 : 0), 2)}%</strong></td>
         <td class="num">${fmtNum(h.quantity, 0)}</td>
         <td class="num">${fmtNum(h.avg_cost, 2)}</td>
         <td class="num"><strong>${fmtNum(h.last_px, 2)}</strong></td>
@@ -459,6 +718,7 @@ function renderHKTab(data) {
         <tr>
           <td><span class="sym-code">${esc(p.ticker)}</span><span class="sym-name">${esc(p.name)}</span></td>
           <td><span class="role-tag ${isHedge ? "hedge" : ""}">${isHedge ? "免税反指对冲 -2x" : "Core65 龙头"}</span></td>
+          <td class="num"><strong>${fmtNum(p.weight_pct ?? (hk.nav_hkd > 0 ? (p.market_value_hkd / hk.nav_hkd) * 100 : 0), 2)}%</strong></td>
           <td class="num">${fmtNum(p.shares, 0)}</td>
           <td class="num">${fmtNum(p.entry_px, 3)}</td>
           <td class="num"><strong>${fmtNum(p.last_px, 3)}</strong></td>
@@ -502,6 +762,7 @@ function renderUSTab(data) {
         <tr>
           <td><span class="sym-code">${esc(p.ticker)}</span></td>
           <td><span class="role-tag ${isShort ? "hedge" : ""}">${isShort ? "做空对冲" : "低波龙头"}</span></td>
+          <td class="num"><strong>${fmtNum(p.weight_pct ?? (us.nav_usd > 0 ? (p.market_value_usd / us.nav_usd) * 100 : 0), 2)}%</strong></td>
           <td class="num">${fmtNum(p.shares, 0)}</td>
           <td class="num">${fmtNum(p.entry_px, 2)}</td>
           <td class="num"><strong>${fmtNum(p.last_px, 2)}</strong></td>
@@ -770,6 +1031,7 @@ function renderAll() {
   if (!state.data) return;
   renderSessions(state.data);
   renderHeroCards(state.data);
+  renderPositionsBoard(state.data);
   renderEquityChart(state.data);
   renderT0AndEvents(state.data);
   renderHedgeSummary(state.data);
@@ -803,11 +1065,14 @@ function showDashboardShell() {
   document.getElementById("dashboardShell").classList.remove("hidden");
 }
 
-async function fetchLive() {
+async function fetchLive({ force = false } = {}) {
   if (!state.authenticated) return;
+  if (state.inFlight) return;
+  if (!force && document.visibilityState === "hidden") return;
+  state.inFlight = true;
   const btn = document.getElementById("refreshBtn");
   const errEl = document.getElementById("errorBanner");
-  if (btn) btn.disabled = true;
+  if (btn && force) btn.disabled = true;
   try {
     const res = await fetch("/api/live", { cache: "no-store", credentials: "same-origin" });
     if (res.status === 401) {
@@ -825,14 +1090,29 @@ async function fetchLive() {
     errEl.textContent = `实时行情拉取暂时波动：${err instanceof Error ? err.message : String(err)}（将在下一周期自动重试）`;
     errEl.classList.remove("hidden");
   } finally {
+    state.inFlight = false;
     if (btn) btn.disabled = false;
   }
 }
 
+function applyRefreshUI() {
+  const validRates = [0, 3000, 5000, 10000];
+  if (!validRates.includes(state.refreshIntervalMs)) state.refreshIntervalMs = 3000;
+  document.querySelectorAll("#refreshGroup .rate-btn").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.ms) === state.refreshIntervalMs);
+  });
+  const dot = document.getElementById("pulseDot");
+  if (dot) dot.classList.toggle("paused", state.refreshIntervalMs === 0);
+}
+
 function restartTimer() {
-  if (state.timerId) clearInterval(state.timerId);
-  if (state.autoRefresh && state.authenticated) {
-    state.timerId = setInterval(fetchLive, 10_000);
+  if (state.timerId) {
+    clearInterval(state.timerId);
+    state.timerId = null;
+  }
+  applyRefreshUI();
+  if (state.refreshIntervalMs > 0 && state.authenticated) {
+    state.timerId = setInterval(() => fetchLive(), state.refreshIntervalMs);
   }
 }
 
@@ -932,16 +1212,50 @@ function initInteractions() {
     applyPalette();
   });
 
-  document.getElementById("autoToggle").addEventListener("click", () => {
-    state.autoRefresh = !state.autoRefresh;
-    document.getElementById("pulseDot").classList.toggle("paused", !state.autoRefresh);
-    document.getElementById("autoLabel").textContent = state.autoRefresh ? "10s 实时" : "已暂停";
+  document.getElementById("refreshGroup").addEventListener("click", (ev) => {
+    const btn = ev.target.closest("button[data-ms]");
+    if (!btn) return;
+    state.refreshIntervalMs = Number(btn.dataset.ms);
+    localStorage.setItem("qtrade_refresh_ms", String(state.refreshIntervalMs));
     restartTimer();
+    if (state.refreshIntervalMs > 0) fetchLive({ force: true });
   });
 
-  document.getElementById("refreshBtn").addEventListener("click", fetchLive);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && state.authenticated && state.refreshIntervalMs > 0) {
+      fetchLive({ force: true });
+    }
+  });
+
+  const jumpPos = document.getElementById("jumpPositionsTabBtn");
+  if (jumpPos) {
+    jumpPos.addEventListener("click", () => {
+      const tabBtn = document.querySelector('.tab[data-tab="positions"]');
+      if (tabBtn) tabBtn.click();
+    });
+  }
+
+  document.getElementById("positionsFilterPills").addEventListener("click", (ev) => {
+    const btn = ev.target.closest("button[data-pfilter]");
+    if (!btn) return;
+    state.positionsFilter = btn.dataset.pfilter;
+    if (state.data) renderPositionsBoard(state.data);
+  });
+
+  document.getElementById("positionsSortBtns").addEventListener("click", (ev) => {
+    const btn = ev.target.closest("button[data-psort]");
+    if (!btn) return;
+    state.positionsSortKey = btn.dataset.psort;
+    document.querySelectorAll("#positionsSortBtns .chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.psort === state.positionsSortKey);
+    });
+    if (state.data) renderPositionsBoard(state.data);
+  });
+
+  document.getElementById("refreshBtn").addEventListener("click", () => fetchLive({ force: true }));
 }
 
 applyPalette();
+applyRefreshUI();
 initInteractions();
 checkInitialAuth();

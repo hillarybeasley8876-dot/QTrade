@@ -293,6 +293,12 @@ function markAShareAccount(acc, tencentQuotes, todayDateStr) {
   const todayPnl = nav - acc.prev_nav_cny;
   const todayRetPct = acc.prev_nav_cny > 0 ? (todayPnl / acc.prev_nav_cny) * 100 : 0;
 
+  for (const h of holdings) {
+    h.weight_pct = nav > 0 ? round2((h.market_value_cny / nav) * 100) : 0;
+  }
+  const longPct = nav > 0 ? round2((mv / nav) * 100) : 0;
+  const cashPct = nav > 0 ? round2((acc.cash_cny / nav) * 100) : 0;
+
   const curve = [...(acc.equity_curve || [])];
   if (curve.length > 0 && curve[curve.length - 1].date !== todayDateStr) {
     const csi = tencentQuotes.sh000300;
@@ -319,6 +325,13 @@ function markAShareAccount(acc, tencentQuotes, todayDateStr) {
     max_drawdown_pct: acc.max_drawdown_pct,
     holdings_count: holdings.length,
     live_quote_hits: liveHits,
+    exposure: {
+      long_pct: longPct,
+      short_pct: 0,
+      cash_pct: cashPct,
+      net_pct: longPct,
+      gross_pct: longPct,
+    },
     holdings,
     equity_curve: curve,
   };
@@ -366,6 +379,18 @@ function markHKLedger(hkLedger, tencentQuotes, yahooQuotes) {
   const totalPnl = nav - Number(hkLedger.opening_cash_hkd || 1_000_000);
   const totalRetPct = (totalPnl / Number(hkLedger.opening_cash_hkd || 1_000_000)) * 100;
 
+  let hkEqMv = 0;
+  let hkInvMv = 0;
+  for (const p of positions) {
+    p.weight_pct = nav > 0 ? round2((p.market_value_hkd / nav) * 100) : 0;
+    if (p.role === "INVERSE_HEDGE_ETF") hkInvMv += p.market_value_hkd;
+    else hkEqMv += p.market_value_hkd;
+  }
+  const hkLongPct = nav > 0 ? round2((hkEqMv / nav) * 100) : 0;
+  const hkInvPct = nav > 0 ? round2((hkInvMv / nav) * 100) : 0;
+  const hkCashPct = nav > 0 ? round2((Number(hkLedger.cash_hkd) / nav) * 100) : 0;
+  const hkNetBetaPct = nav > 0 ? round2(((hkEqMv - 2 * hkInvMv) / nav) * 100) : 0;
+
   const hsiQ = tencentQuotes[hkTickerToTencent("2800.HK")] || yahooQuotes["2800.HK"];
   const hstechQ = tencentQuotes[hkTickerToTencent("3033.HK")] || yahooQuotes["3033.HK"];
   const gldQ = tencentQuotes[hkTickerToTencent("2840.HK")] || yahooQuotes["2840.HK"];
@@ -391,7 +416,14 @@ function markHKLedger(hkLedger, tencentQuotes, yahooQuotes) {
     hstech_3033_chg_pct: round2(hstechChg),
     gld_2840_chg_pct: round2(gldChg),
     alpha_vs_hsi_pct: round2(totalRetPct - hsiChg),
-    net_hsi_beta_est: hkLedger.net_hsi_beta_est,
+    net_hsi_beta_est: round3(hkNetBetaPct / 100),
+    exposure: {
+      long_pct: hkLongPct,
+      hedge_etf_pct: hkInvPct,
+      cash_pct: hkCashPct,
+      net_beta_pct: hkNetBetaPct,
+      gross_pct: round2(hkLongPct + hkInvPct),
+    },
     live_quote_hits: liveHits,
     positions,
   };
@@ -438,6 +470,18 @@ function markUSLedger(usLedger, tencentQuotes, yahooQuotes) {
   const totalPnl = nav - opening;
   const totalRetPct = (totalPnl / opening) * 100;
 
+  let usLongMv = 0;
+  let usShortAbs = 0;
+  for (const p of positions) {
+    p.weight_pct = nav > 0 ? round2((p.market_value_usd / nav) * 100) : 0;
+    if (p.market_value_usd >= 0) usLongMv += p.market_value_usd;
+    else usShortAbs += Math.abs(p.market_value_usd);
+  }
+  const usLongPct = nav > 0 ? round2((usLongMv / nav) * 100) : 0;
+  const usShortPct = nav > 0 ? round2((usShortAbs / nav) * 100) : 0;
+  const usNetPct = round2(usLongPct - usShortPct);
+  const usCashDefensePct = round2(Math.max(0, 100 - usLongPct));
+
   const qqqQ = yahooQuotes.QQQ || tencentQuotes[usTickerToTencent("QQQ")];
   const spyQ = yahooQuotes.SPY || tencentQuotes[usTickerToTencent("SPY")];
   const gldQ = yahooQuotes.GLD || tencentQuotes[usTickerToTencent("GLD")];
@@ -468,7 +512,14 @@ function markUSLedger(usLedger, tencentQuotes, yahooQuotes) {
     spy_chg_pct: round2(spyChg),
     gld_chg_pct: round2(gldChg),
     alpha_vs_qqq_pct: round2(totalRetPct - qqqChg),
-    net_equity_exposure: usLedger.net_equity_exposure,
+    net_equity_exposure: round3(usNetPct / 100),
+    exposure: {
+      long_pct: usLongPct,
+      short_pct: usShortPct,
+      cash_pct: usCashDefensePct,
+      net_pct: usNetPct,
+      gross_pct: round2(usLongPct + usShortPct),
+    },
     live_quote_hits: liveHits,
     positions,
     closed_trades: usLedger.closed_trades || [],

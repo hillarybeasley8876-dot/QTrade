@@ -1203,11 +1203,149 @@ tbody tr:hover {
   color: var(--text);
 }
 
+/* Refresh Speed Control & Allocation Board */
+.refresh-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 5px 3px 9px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.rate-btn {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.rate-btn:hover {
+  color: var(--text);
+}
+
+.rate-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.c-violet {
+  background: #a78bfa;
+}
+
+.alloc-grid,
+.alloc-grid-full {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.alloc-box {
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 12px 14px;
+}
+
+.alloc-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+  font-size: 12.5px;
+}
+
+.alloc-name {
+  margin-left: 5px;
+}
+
+.alloc-net {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.alloc-net strong {
+  color: var(--accent);
+}
+
+.alloc-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(148, 163, 184, 0.14);
+  margin-bottom: 8px;
+}
+
+.ab-seg {
+  height: 100%;
+  transition: width 0.3s ease;
+}
+
+.ab-long {
+  background: linear-gradient(90deg, #0ea5e9, #38bdf8);
+}
+
+.ab-hedge {
+  background: linear-gradient(90deg, #8b5cf6, #a78bfa);
+}
+
+.ab-cash {
+  background: rgba(148, 163, 184, 0.35);
+}
+
+.alloc-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.wt-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  min-width: 115px;
+}
+
+.wt-track {
+  width: 52px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+}
+
+.wt-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #38bdf8;
+}
+
+.wt-fill.is-hedge {
+  background: #a78bfa;
+}
+
 @media (max-width: 1024px) {
   .kpi-grid,
   .two-col,
   .hedge-grid,
   .review-market-grid,
+  .alloc-grid,
+  .alloc-grid-full,
   .schedule-grid {
     grid-template-columns: 1fr;
   }

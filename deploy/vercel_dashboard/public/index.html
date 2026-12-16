@@ -88,10 +88,13 @@
           <button type="button" class="btn-ghost" id="paletteToggle" title="切换红涨绿跌/绿涨红跌">
             红涨绿跌
           </button>
-          <button type="button" class="btn-ghost" id="autoToggle" title="切换 10 秒自动刷新">
+          <div class="refresh-group" id="refreshGroup" title="切换自动刷新频率（后台标签页自动暂停以节省额度）">
             <span class="pulse-dot" id="pulseDot"></span>
-            <span id="autoLabel">10s 实时</span>
-          </button>
+            <button type="button" class="rate-btn active" data-ms="3000">3s</button>
+            <button type="button" class="rate-btn" data-ms="5000">5s</button>
+            <button type="button" class="rate-btn" data-ms="10000">10s</button>
+            <button type="button" class="rate-btn" data-ms="0">暂停</button>
+          </div>
           <button type="button" class="btn-primary" id="refreshBtn">立即刷新</button>
           <button type="button" class="btn-ghost" id="logoutBtn" title="退出当前会话">退出登录</button>
         </div>
@@ -100,6 +103,9 @@
       <nav class="tabbar" role="tablist" aria-label="视图切换">
         <button class="tab active" data-tab="overview" role="tab" aria-selected="true">
           三市场总览
+        </button>
+        <button class="tab" data-tab="positions" role="tab" aria-selected="false">
+          仓位 &amp; 持仓看板
         </button>
         <button class="tab" data-tab="ashare" role="tab" aria-selected="false">
           A股 Top-20 &amp; ETF
@@ -128,6 +134,17 @@
             <div class="card skeleton-card">加载 A 股实时净值...</div>
             <div class="card skeleton-card">加载港股实时净值...</div>
             <div class="card skeleton-card">加载美股实时净值...</div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>三市场实时仓位配比与净敞口速览</h2>
+                <p class="card-sub">一眼看清多头仓位、空头/反指对冲腿、现金防守比例与真实净敞口（点击进入完整持仓明细）</p>
+              </div>
+              <button type="button" class="btn-ghost" id="jumpPositionsTabBtn">打开完整仓位 &amp; 持仓看板 →</button>
+            </div>
+            <div class="alloc-grid" id="overviewAllocGrid"></div>
           </div>
 
           <div class="two-col">
@@ -172,6 +189,61 @@
           </div>
         </section>
 
+        <!-- Unified Positions & Exposure Board -->
+        <section class="panel" id="panel-positions">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>三市场全账户实时仓位结构（多头 / 对冲 / 现金 / 净敞口）</h2>
+                <p class="card-sub">实时随最新成交价重算仓位权重：A股 4 账户 · 港股 Core65+7500 · 美股多空中性</p>
+              </div>
+              <div class="legend-inline">
+                <span class="leg-item"><i class="dot c-cyan"></i>多头仓位</span>
+                <span class="leg-item"><i class="dot c-violet"></i>空头/反指对冲</span>
+                <span class="leg-item"><i class="dot c-slate"></i>现金防守</span>
+              </div>
+            </div>
+            <div class="alloc-grid-full" id="positionsAllocGrid"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 id="positionsTableTitle">全市场实时持仓明细</h2>
+                <p class="card-sub">支持按市场/账户筛选与按仓位权重、今日涨跌、浮盈金额实时排序</p>
+              </div>
+              <div class="sort-controls" id="positionsSortBtns">
+                <button class="chip active" data-psort="abs_weight">按仓位占比</button>
+                <button class="chip" data-psort="chg_pct">按今日涨跌</button>
+                <button class="chip" data-psort="unrealized_pct">按累计浮盈%</button>
+              </div>
+            </div>
+            <div class="subbar" style="margin-bottom:12px">
+              <div class="pill-group" id="positionsFilterPills"></div>
+              <div class="bench-pills" id="positionsCountBadge"></div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>市场 / 账户</th>
+                    <th>代码 / 名称</th>
+                    <th>方向 / 角色</th>
+                    <th class="num" style="min-width:130px">仓位占比</th>
+                    <th class="num">持仓股数</th>
+                    <th class="num">成本价</th>
+                    <th class="num">实时现价</th>
+                    <th class="num">今日涨跌</th>
+                    <th class="num">实时市值</th>
+                    <th class="num">累计浮盈</th>
+                  </tr>
+                </thead>
+                <tbody id="unifiedPositionsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
         <!-- A-Share Panel -->
         <section class="panel" id="panel-ashare">
           <div class="subbar">
@@ -197,6 +269,7 @@
                 <thead>
                   <tr>
                     <th>代码 / 名称</th>
+                    <th class="num">仓位占比</th>
                     <th class="num">持仓股数</th>
                     <th class="num">成本价</th>
                     <th class="num">实时现价</th>
@@ -231,6 +304,7 @@
                   <tr>
                     <th>代码 / 名称</th>
                     <th>角色</th>
+                    <th class="num">仓位占比</th>
                     <th class="num">股数</th>
                     <th class="num">开仓均价</th>
                     <th class="num">实时现价</th>
@@ -262,6 +336,7 @@
                     <tr>
                       <th>代码</th>
                       <th>方向</th>
+                      <th class="num">仓位占比</th>
                       <th class="num">股数</th>
                       <th class="num">成本价</th>
                       <th class="num">最新价</th>
